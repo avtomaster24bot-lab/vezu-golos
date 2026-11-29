@@ -1,7 +1,7 @@
 /* ВЕЗУ Голос: сеть в первую очередь, кэш — для офлайна start_url */
-var CACHE = 'vezu-golos-v9';
+var CACHE = 'vezu-golos-v10';
 var SHELL = ['./', 'index.html', 'privacy.html', 'style.css', 'app.js', 'config.js',
-  'favicon.svg', 'manifest.webmanifest', 'vendor/qrcode.js',
+  'favicon.svg', 'manifest.webmanifest', 'vendor/qrcode.js', 'route.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-192.png', 'icons/maskable-512.png',
   'icons/apple-touch-icon.png'];
 self.addEventListener('install', function (e) {

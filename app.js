@@ -417,7 +417,7 @@
   }
 
   /* ---------- состояние и экраны ---------- */
-  var state = { role: ls('vg-role') || '', screen: 'role', me: null, req: null, tons: 0, cargo: '', phone: ls('vg-client-phone') || '', photo: null, plate: '', err: '', notice: '', tick: 0, left: 0, feed: [], match: null, list: [], offers: [], seenIds: {}, seenDecisions: {}, seenOffers: ls('vg-seen-offers') || {}, price: undefined, waitExpired: false, taken: null, pendingOffer: null, restored: false };
+  var state = { role: ls('vg-role') || '', screen: 'role', me: null, req: null, tons: 0, cargo: '', phone: ls('vg-client-phone') || '', photo: null, plate: '', err: '', notice: '', tick: 0, left: 0, feed: [], match: null, list: [], offers: [], seenIds: {}, seenDecisions: {}, seenOffers: ls('vg-seen-offers') || {}, price: undefined, waitExpired: false, taken: null, pendingOffer: null, restored: false, route: null, routes: {} };
   var tickTimer = 0, pollTimer = 0, feedTimer = 0;
 
   function markRole(role) {
@@ -478,6 +478,7 @@
       'role': 'Вы водитель или вам нужна перевозка?',
       'c-tons': 'Какой тоннаж нужен? Чем больше тоннаж, тем дороже услуга.',
       'c-cargo': 'Что везти? Мебель, стройматериалы, переезд, техника или свой вариант. Можно пропустить.',
+      'c-route': 'Маршрут, если хотите: откуда и куда везти. Посчитаю километры и примерную цену. Можно пропустить.',
       'c-price': 'Ваша цена в тенге. Можно сказать голосом или выбрать договорную.',
       'c-phone': 'Назовите или введите ваш телефон и нажмите Отправить.',
       'c-confirm': confirmSay(),
@@ -514,12 +515,161 @@
   }
   function confirmSay() {
     var cargo = state.cargo ? state.cargo : 'не указано';
-    return 'Проверьте заявку. Тоннаж: ' + (tonSay(state.tons) || '') + '. Что везти: ' + cargo + '. ' + priceSay(state.price) + '. Телефон: ' + speakDigits(state.phone) + '. Если всё верно — отправьте. Если нет — исправьте.';
+    return 'Проверьте заявку. Тоннаж: ' + (tonSay(state.tons) || '') + '. Что везти: ' + cargo + '. ' + (hasRoute(state.route) && state.route.km != null ? 'Маршрут ' + Math.round(state.route.km) + ' ' + plural(Math.round(state.route.km), 'километр', 'километра', 'километров') + '. ' : '') + priceSay(state.price) + '. Телефон: ' + speakDigits(state.phone) + '. Если всё верно — отправьте. Если нет — исправьте.';
+  }
+  /* ---------- маршрут (необязательно) ---------- */
+  function hasRoute(rt) { return !!(rt && rt.from && rt.to); }
+  function routeEst() {
+    var rt = state.route;
+    if (!hasRoute(rt) || rt.km == null || !window.VGRoute) return null;
+    return VGRoute.estimate(state.tons, rt.km);
+  }
+  function routeSummary() {
+    var rt = state.route;
+    if (!hasRoute(rt)) return 'не указан';
+    return (rt.km != null && window.VGRoute ? VGRoute.fmtKm(rt.km) : '…') + ' · ' + (rt.from.addr || 'точка А') + ' → ' + (rt.to.addr || 'точка Б');
+  }
+  function routeScreenHtml() {
+    var rt = state.route || {};
+    var f = rt.from, t = rt.to;
+    return '<h1>Маршрут <span>(необязательно)</span></h1>' +
+      '<p class="lead">Откуда и куда везти — посчитаем километры и примерную цену. Адреса увидят водители.</p>' +
+      '<div class="rt-fld"><p class="fld-lab">🟢 Откуда (загрузка)</p>' +
+        '<button type="button" class="btn btn-card" id="rt-here">📍 Я здесь</button>' +
+        '<input class="inp" id="rt-from-q" autocomplete="off" placeholder="Улица, дом или место" value="' + esc(f ? f.addr || '' : '') + '">' +
+        '<div class="rt-sug" id="rt-from-sug"></div></div>' +
+      '<div class="rt-fld"><p class="fld-lab">🏁 Куда (выгрузка)</p>' +
+        '<input class="inp" id="rt-to-q" autocomplete="off" placeholder="Улица, дом или место" value="' + esc(t ? t.addr || '' : '') + '">' +
+        '<div class="rt-sug" id="rt-to-sug"></div></div>' +
+      '<p class="fine rt-hint" id="rt-hint">Или нажмите на карту, чтобы поставить точку «' + (rtActive === 'from' ? 'Откуда' : 'Куда') + '»</p>' +
+      '<div class="rt-cmap" id="rt-cmap"></div>' +
+      '<div class="rt-sum" id="rt-sum">' + routeSumHtml() + '</div>' +
+      '<button type="button" class="btn btn-grad btn-xl" id="rt-next">Далее</button>' +
+      '<button type="button" class="btn btn-glass" id="rt-skip">' + (hasRoute(rt) ? 'Без маршрута' : 'Пропустить') + '</button>';
+  }
+  function routeSumHtml() {
+    var rt = state.route;
+    if (!hasRoute(rt)) return '';
+    if (rt.km == null) return '<p class="status">Считаем маршрут…</p>';
+    var est = routeEst();
+    return '<div class="rt-leg"><span class="sw sw-del"></span><span>Доставка</span><b id="rt-km">' + esc(VGRoute.fmtKm(rt.km)) + '</b></div>' +
+      (est ? '<div class="rt-leg rt-tot"><span></span><span>Цена</span><b id="rt-est">примерно ' + esc(priceFmt(est)) + '</b></div>' : '');
+  }
+  var rtActive = 'from', rtTimers = {}, rtSeq = 0;
+  function rtHint() {
+    var h = $('rt-hint');
+    if (h) h.textContent = 'Или нажмите на карту, чтобы поставить точку «' + (rtActive === 'from' ? 'Откуда' : 'Куда') + '»';
+  }
+  function setRoutePoint(which, p) {
+    state.route = state.route || {};
+    state.route[which] = p;
+    state.route.km = null;
+    var inp = $('rt-' + which + '-q'); if (inp) inp.value = p.addr || '';
+    var sug = $('rt-' + which + '-sug'); if (sug) sug.innerHTML = '';
+    rtActive = which === 'from' ? 'to' : (state.route.from ? 'to' : 'from');
+    rtHint();
+    var sum = $('rt-sum'); if (sum) sum.innerHTML = routeSumHtml();
+    var sk = $('rt-skip'); if (sk && hasRoute(state.route)) sk.textContent = 'Без маршрута';
+    var seq = ++rtSeq;
+    VGRoute.clientDraw(state.route).then(function (r) {
+      if (!r || seq !== rtSeq || !hasRoute(state.route)) return;
+      state.route.km = Math.round(r.km * 10) / 10;
+      state.route.exact = r.exact;
+      var s2 = $('rt-sum'); if (s2) s2.innerHTML = routeSumHtml();
+      var k = Math.round(r.km), est = routeEst();
+      if (state.screen === 'c-route') speak('Маршрут ' + k + ' ' + plural(k, 'километр', 'километра', 'километров') + (est ? '. Примерно ' + priceSay(est) : ''));
+    });
+  }
+  function bindRoute() {
+    if (state.screen !== 'c-route' || !window.VGRoute) return;
+    var city = getCity();
+    var box = $('rt-cmap');
+    var tap = function (lat, lng) {
+      var which = rtActive;
+      setRoutePoint(which, { lat: lat, lng: lng, addr: 'Точка на карте' });
+      VGRoute.reverse(lat, lng).then(function (a) {
+        if (a && state.route && state.route[which] && state.route[which].lat === lat) {
+          state.route[which].addr = a;
+          var inp = $('rt-' + which + '-q'); if (inp) inp.value = a;
+        }
+      });
+    };
+    VGRoute.centerFor(city).then(function (c) {
+      return VGRoute.clientMap(box, c, tap);
+    }).then(function () { if (state.route) VGRoute.clientDraw(state.route); })
+      .catch(function () { if (box) box.innerHTML = '<p class="fine">Карта не загрузилась — можно ввести адрес</p>'; });
+    ['from', 'to'].forEach(function (which) {
+      var inp = $('rt-' + which + '-q'), sug = $('rt-' + which + '-sug');
+      if (!inp) return;
+      inp.addEventListener('focus', function () { rtActive = which; rtHint(); });
+      inp.addEventListener('input', function () {
+        clearTimeout(rtTimers[which]);
+        var q = inp.value.trim();
+        if (q.length < 3) { sug.innerHTML = ''; return; }
+        rtTimers[which] = setTimeout(function () {
+          sug.innerHTML = '<p class="fine">Ищем…</p>';
+          VGRoute.search(q, city).then(function (a) {
+            if (inp.value.trim() !== q) return;
+            if (!a.length) { sug.innerHTML = '<p class="fine">Не нашли. Уточните адрес или нажмите на карту.</p>'; return; }
+            sug.innerHTML = a.map(function (x, i) { return '<button type="button" class="rt-opt" data-i="' + i + '">' + esc(x.addr) + '</button>'; }).join('');
+            sug.querySelectorAll('[data-i]').forEach(function (b) {
+              b.addEventListener('click', function () { setRoutePoint(which, a[+b.getAttribute('data-i')]); });
+            });
+          }).catch(function () { sug.innerHTML = '<p class="fine">Поиск адреса недоступен. Нажмите на карту.</p>'; });
+        }, 800);
+      });
+    });
+    var here = $('rt-here');
+    if (here) here.addEventListener('click', function () {
+      unlockAudio();
+      here.disabled = true; here.textContent = '📍 Определяем…';
+      VGRoute.myPos().then(function (p) {
+        here.disabled = false; here.textContent = '📍 Я здесь';
+        setRoutePoint('from', { lat: p.lat, lng: p.lng, addr: 'Моё место' });
+        VGRoute.reverse(p.lat, p.lng).then(function (a) {
+          if (a && state.route && state.route.from && state.route.from.lat === p.lat) {
+            state.route.from.addr = a; var inp = $('rt-from-q'); if (inp) inp.value = a;
+          }
+        });
+      }).catch(function (e) { here.disabled = false; here.textContent = '📍 Я здесь'; toast(e.message); });
+    });
+    var nx = $('rt-next'); if (nx) nx.addEventListener('click', function () { routeNext(false); });
+    var sk = $('rt-skip'); if (sk) sk.addEventListener('click', function () { routeNext(true); });
+  }
+  function routeNext(skip) {
+    unlockAudio();
+    if (skip) { state.route = null; rtActive = 'from'; }
+    else if (state.route && !hasRoute(state.route)) {
+      if (state.route.from || state.route.to) { toast('Укажите и «Откуда», и «Куда» — или нажмите «Пропустить»'); return; }
+      state.route = null;
+    } else if (hasRoute(state.route) && state.route.km == null) { toast('Считаем маршрут, секунду…'); return; }
+    go(state.reviewing ? 'c-confirm' : 'c-price');
+  }
+  function routePayload() {
+    var rt = state.route;
+    if (!hasRoute(rt)) return null;
+    var pt = function (p) { return { lat: +(+p.lat).toFixed(6), lng: +(+p.lng).toFixed(6), addr: String(p.addr || '').slice(0, 200) }; };
+    return { from: pt(rt.from), to: pt(rt.to), km: rt.km };
+  }
+  function routeSlot(id) {
+    var rt = id && state.routes[id];
+    return rt ? '<div class="rt-slot" data-rslot="' + esc(id) + '"></div>' : '';
+  }
+  function fetchRoutes(ids) {
+    ids = (ids || []).filter(function (id) { return id && state.routes[id] === undefined; });
+    if (!ids.length) return;
+    ids.forEach(function (id) { state.routes[id] = null; });
+    rpc('vg_request_routes', { p_key: driverKey(), p_dev: null, p_ids: ids.slice(0, 60) }).then(function (m) {
+      var got = false;
+      ids.forEach(function (id) { if (m && m[id]) { state.routes[id] = m[id]; got = true; } });
+      if (got && (state.screen === 'd-feed' || state.screen === 'd-taken')) render();
+    }).catch(function () { ids.forEach(function (id) { delete state.routes[id]; }); });
   }
   function confirmLines() {
     return [
       { step: 'c-tons', k: 'Тоннаж', v: tonLabel(state.tons) || 'не указан' },
       { step: 'c-cargo', k: 'Что везти', v: state.cargo || 'не указано' },
+      { step: 'c-route', k: 'Маршрут', v: routeSummary() },
       { step: 'c-price', k: 'Цена', v: priceFmt(state.price) },
       { step: 'c-phone', k: 'Телефон', v: fmtPhone(state.phone) || 'не указан' }
     ];
@@ -566,7 +716,7 @@
       }
       acts += '<button type="button" class="btn btn-card btn-xl" data-counter="' + esc(r.id) + '">💬 Своя цена</button>';
     }
-    return '<article class="card-drv"><h2>' + esc(tonLabel(r.tonnage_kg)) + '</h2><p>' + esc(lines.filter(Boolean).join(' · ')) + '</p>' + acts + '</article>';
+    return '<article class="card-drv"><h2>' + esc(tonLabel(r.tonnage_kg)) + '</h2><p>' + esc(lines.filter(Boolean).join(' · ')) + '</p>' + routeSlot(r.id) + acts + '</article>';
   }
 
   function cargoPriceLine(r) {
@@ -608,6 +758,7 @@
       (t.client_phone ? '<div class="row-btns"><a class="btn btn-call" href="tel:+' + esc(t.client_phone) + '">Позвонить</a>' +
         '<a class="btn btn-wa" target="_blank" rel="noopener" href="https://wa.me/' + esc(t.client_phone) + '">WhatsApp</a></div>' : '') +
       '</article>';
+    h += routeSlot(t.id);
     if (st === 'taken') h += '<button type="button" class="btn btn-grad btn-xl" id="dodeliver">Доставил</button>';
     if (t.rating) h += '<p class="notice">Оценка клиента: ' + '⭐'.repeat(t.rating) + '</p>';
     h += '<button type="button" class="btn btn-card" id="tofeed">К заявкам</button>';
@@ -632,8 +783,12 @@
         '<label class="fld"><span>Свой вариант</span><input class="inp" id="cargo-txt" maxlength="120" placeholder="Например: пианино, окна…" value="' + esc(state.cargo || '') + '"></label>' +
         '<button type="button" class="btn btn-grad btn-xl" id="gocargo">Далее</button>' +
         '<button type="button" class="btn btn-glass" id="skipcargo">Пропустить</button>';
+    } else if (state.screen === 'c-route') {
+      h = routeScreenHtml();
     } else if (state.screen === 'c-price') {
+      var est0 = routeEst();
       h = '<h1>Ваша цена, <span>₸</span></h1><p class="lead">Водитель подтвердит её или предложит свою</p>' +
+        (est0 ? '<button type="button" class="btn btn-card rt-estbtn" data-price="' + est0 + '">💡 По маршруту ' + esc(VGRoute.fmtKm(state.route.km)) + ': примерно ' + esc(priceFmt(est0)) + '</button>' : '') +
         '<label class="fld"><span>Сумма, тенге</span><input class="inp" id="price" inputmode="numeric" pattern="[0-9]*" placeholder="10 000" value="' + esc(state.price ? String(state.price) : '') + '"></label>' +
         '<div class="chips">' + PRICE_CHIPS.map(function (n) {
           return '<button type="button" class="qchip' + (state.price === n ? ' on' : '') + '" data-price="' + n + '">' + esc(priceFmt(n)) + '</button>';
@@ -649,6 +804,8 @@
         '<div class="summary">' + confirmLines().map(function (x) {
           return '<button type="button" class="sum-row" data-fix="' + x.step + '"><span>' + esc(x.k) + '</span><b>' + esc(x.v) + '</b></button>';
         }).join('') + '</div>' +
+        (routeEst() ? '<div class="rt-estbox" id="rt-estbox"><p>По маршруту <b>' + esc(VGRoute.fmtKm(state.route.km)) + '</b> — примерно <b>' + esc(priceFmt(routeEst())) + '</b></p>' +
+          (state.price !== routeEst() ? '<button type="button" class="btn btn-card" id="rt-useest">Поставить ' + esc(priceFmt(routeEst())) + '</button>' : '<p class="fine">Ваша цена совпадает с примерной</p>') + '</div>' : '') +
         '<button type="button" class="btn btn-grad btn-xl" id="goconfirm">✅ Всё верно, отправить</button>' +
         '<button type="button" class="btn btn-glass" id="fixreq">✏️ Исправить</button>';
     } else if (state.screen === 'c-wait') {
@@ -726,8 +883,16 @@
       h = driverWorkHtml();
     }
     if (state.err) h += '<p class="err">' + esc(state.err) + '</p>';
+    if (state.role === 'driver') {
+      if (state.screen === 'd-feed') fetchRoutes((state.feed || []).map(function (r) { return r.id; }));
+      if (state.screen === 'd-taken' && state.taken && state.taken.id) fetchRoutes([state.taken.id]);
+    }
     app.innerHTML = h;
     bindScreen();
+    bindRoute();
+    var useEst = $('rt-useest');
+    if (useEst) useEst.addEventListener('click', function () { unlockAudio(); state.price = routeEst(); render(); speak('Цена ' + priceSay(state.price)); });
+    if (window.VGRoute && (state.screen === 'd-feed' || state.screen === 'd-taken')) VGRoute.attach(app, function (id) { return state.routes[id]; });
     if (state.screen === 'c-wait') drawClock();
     renderBanner();
   }
@@ -769,7 +934,7 @@
       b.addEventListener('click', function () { pickCargo(b.getAttribute('data-cargo')); });
     });
     var goc = $('gocargo'); if (goc) goc.addEventListener('click', confirmCargo);
-    var skc = $('skipcargo'); if (skc) skc.addEventListener('click', function () { unlockAudio(); state.cargo = ''; go(state.reviewing ? 'c-confirm' : 'c-price'); });
+    var skc = $('skipcargo'); if (skc) skc.addEventListener('click', function () { unlockAudio(); state.cargo = ''; go(state.reviewing ? 'c-confirm' : 'c-route'); });
     document.querySelectorAll('[data-price]').forEach(function (b) {
       b.addEventListener('click', function () { setClientPrice(+b.getAttribute('data-price'), true); });
     });
@@ -810,19 +975,19 @@
     if (c.id === 'другое') {
       state.cargo = ($('cargo-txt') && $('cargo-txt').value.trim()) || '';
       var t = $('cargo-txt'); if (t) t.focus();
-      if (state.cargo) go(state.reviewing ? 'c-confirm' : 'c-price');
+      if (state.cargo) go(state.reviewing ? 'c-confirm' : 'c-route');
       else toast('Напишите или скажите, что везти');
       return;
     }
     state.cargo = c.say;
-    go(state.reviewing ? 'c-confirm' : 'c-price');
+    go(state.reviewing ? 'c-confirm' : 'c-route');
   }
   function confirmCargo() {
     unlockAudio();
     var t = $('cargo-txt');
     var v = t ? t.value.trim() : (state.cargo || '');
     state.cargo = v.slice(0, 120);
-    go(state.reviewing ? 'c-confirm' : 'c-price');
+    go(state.reviewing ? 'c-confirm' : 'c-route');
   }
   function setClientPrice(n, advance) {
     unlockAudio();
@@ -894,8 +1059,10 @@
     if (!state.tons) { go('c-tons'); return; }
     rpc('vg_create_request', {
       p_dev: devToken(), p_phone: ph, p_tonnage: state.tons, p_city: getCity(),
-      p_cargo: state.cargo || '', p_price: state.price == null ? null : state.price
+      p_cargo: state.cargo || '', p_price: state.price == null ? null : state.price,
+      p_route: routePayload()
     }).then(function (r) {
+      state.route = null; rtActive = 'from';
       state.req = r; state.tick = Date.now(); state.left = WAIT; state.waitExpired = false; state.offers = []; state.match = null;
       persistActive();
       go('c-wait'); startWait();
@@ -1460,6 +1627,11 @@
   }
 
   function onVoice(text) {
+    if (state.screen === 'c-route') {
+      if (/пропуст|не надо|без маршрут|дальше|далее/.test(text.toLowerCase())) { routeNext(/пропуст|не надо|без маршрут/.test(text.toLowerCase())); return; }
+      var rq = $('rt-to-q'); if (rq) { rq.value = text; rq.dispatchEvent(new Event('input')); }
+      return;
+    }
     var role = parseRole(text);
     if (state.screen === 'role' && role) { setRole(role, true); return; }
     if (/водител/.test(text.toLowerCase()) && state.role !== 'driver' && state.screen !== 'role') { setRole('driver', true); return; }
@@ -1467,12 +1639,12 @@
     var kg = parseTons(text);
     if (kg && (state.screen === 'c-tons' || state.screen === 'd-tons')) { pickTons(kg); return; }
     if (state.screen === 'c-cargo') {
-      if (/пропуст|пропустить|неважно|без разницы/.test(text.toLowerCase())) { state.cargo = ''; go('c-price'); return; }
+      if (/пропуст|пропустить|неважно|без разницы/.test(text.toLowerCase())) { state.cargo = ''; go('c-route'); return; }
       var cg = parseCargo(text);
-      if (cg && cg.id !== 'другое') { state.cargo = cg.say; go('c-price'); return; }
+      if (cg && cg.id !== 'другое') { state.cargo = cg.say; go('c-route'); return; }
       state.cargo = String(text || '').trim().slice(0, 120);
       var inpC = $('cargo-txt'); if (inpC) inpC.value = state.cargo;
-      go('c-price'); return;
+      go('c-route'); return;
     }
     if (state.screen === 'c-price' || (state.screen === 'd-feed' && document.getElementById('ctrp'))) {
       var pr = parsePrice(text);

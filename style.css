@@ -145,3 +145,39 @@ h1 span{background:linear-gradient(90deg,var(--acc1),var(--acc2));-webkit-backgr
   color:inherit;text-align:left;cursor:pointer}
 .sum-row span{color:var(--mut);font-size:13px;font-weight:700}
 .sum-row b{font-size:20px;font-weight:800}
+
+/* ---------- маршрут (необязательно) ---------- */
+.rt-fld{margin:0 0 14px}
+.rt-fld .btn{margin:0 0 10px;min-height:60px;font-size:20px}
+.rt-sug{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.rt-opt{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--bg2);border-radius:14px;padding:12px 14px;font-size:16px;cursor:pointer;min-height:48px}
+.rt-hint{margin:4px 0 8px}
+.rt-map{width:100%;height:260px;border-radius:18px;overflow:hidden;border:1px solid var(--line);background:#dfe6ee;margin:0 0 10px;z-index:0}
+.rt-map-c{height:300px}
+.rt-slot{margin:10px 0}
+.rt-box{margin:0}
+.rt-sum,.rt-legend{background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:10px 14px;margin:0 0 12px}
+.rt-sum:empty{display:none}
+.rt-leg{display:flex;align-items:center;gap:10px;font-size:17px;padding:4px 0}
+.rt-leg b{margin-left:auto;white-space:nowrap}
+.rt-tot{border-top:1px solid var(--line);margin-top:4px;padding-top:8px}
+.rt-tot>span:first-child{width:34px}
+.sw{display:inline-block;width:34px;height:0;flex:none}
+.sw-car{border-top:4px dashed #3d8bff}
+.sw-del{border-top:6px solid #2ecc71}
+.rt-addr{font-size:15px;color:var(--mut);margin:0 0 8px;line-height:1.45}
+.rt-addr span{color:var(--txt);font-weight:700}
+.rt-navt{font-size:14px;color:var(--mut);margin:4px 0 6px}
+.rt-nav{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:0 0 12px}
+.rt-nav .btn{min-height:52px;font-size:16px;padding:10px 6px;border-radius:16px}
+.rt-estbtn{margin:0 0 14px;min-height:64px;font-size:18px;border-color:#2f6d4a;background:#14301f}
+.rt-estbox{background:#14301f;border:1px solid #2f6d4a;border-radius:18px;padding:12px 14px;margin:0 0 14px}
+.rt-estbox p{margin:0 0 10px;font-size:17px}
+.rt-estbox .btn{min-height:60px;font-size:19px}
+.rt-pin{background:none;border:0}
+.rt-pin span{display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;
+  font:800 16px/1 system-ui,sans-serif;color:#fff;border:3px solid #fff;box-shadow:0 2px 6px #0007}
+.rt-pin-a span{background:#2ecc71}
+.rt-pin-b span{background:#e74c3c}
+.rt-pin-car span{background:#3d8bff;font-size:17px}
+.leaflet-container{font:14px/1.3 system-ui,sans-serif}

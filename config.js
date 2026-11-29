@@ -8,6 +8,18 @@ window.VG_CFG = {
   CONSENT: 'vg_driver_v1',
   WAIT_SEC: 180,
   PUSH_FN: 'https://sfgrwquitlnzlkyzashb.supabase.co/functions/v1/vg-push',
+  /* Примерная цена по маршруту: base + perKm × км доставки, округление вверх до round ₸.
+     Это только подсказка — цену всегда ставит клиент. */
+  PRICE_EST: {
+    round: 500,
+    tons: {
+      500:  { base: 3000,  perKm: 120 },
+      1000: { base: 4000,  perKm: 150 },
+      2000: { base: 6000,  perKm: 200 },
+      3000: { base: 8000,  perKm: 250 },
+      5000: { base: 12000, perKm: 350 }
+    }
+  },
   VAPID_PUBLIC: 'BMSscuonlsOpZ7vugCp7hPztw7oN60zlLuwN30aNgzBXxD-_iuIb-iDdIdqwsMkILvk_rBxb-4xzoe4wWea8RXQ'
 };
 
