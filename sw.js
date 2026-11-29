@@ -1,5 +1,5 @@
 /* ВЕЗУ Голос: сеть в первую очередь, кэш — для офлайна start_url */
-var CACHE = 'vezu-golos-v15';
+var CACHE = 'vezu-golos-v16';
 var SHELL = ['./', 'index.html', 'privacy.html', 'style.css', 'app.js', 'config.js',
   'favicon.svg', 'manifest.webmanifest', 'vendor/qrcode.js', 'route.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-192.png', 'icons/maskable-512.png',
@@ -20,16 +20,18 @@ var PAGES = /^(|index\.html|privacy\.html)$/;
 self.addEventListener('fetch', function (e) {
   var req = e.request, u = new URL(req.url);
   if (req.method !== 'GET' || u.origin !== location.origin) return;
+  if (/\/rest\/|\/functions\/|\/rpc|supabase\./i.test(u.href)) return;
   var nav = req.mode === 'navigate';
   var rest = u.href.split(/[?#]/)[0].slice(self.registration.scope.length);
   if (nav && !PAGES.test(rest)) return;
+  var isStatic = nav || /\.(js|css|html|svg|png|jpe?g|webp|webmanifest|woff2?)$/i.test(u.pathname) || PAGES.test(rest);
   var net = fetch(new Request(req.url, {
     cache: 'reload',
     credentials: 'same-origin',
     redirect: nav ? 'manual' : 'follow'
   }));
   e.respondWith(net.then(function (res) {
-    if (res && res.ok && res.type === 'basic' && !res.redirected) {
+    if (isStatic && res && res.ok && res.type === 'basic' && !res.redirected) {
       var copy = res.clone(), url = new URL(req.url); url.search = '';
       caches.open(CACHE).then(function (c) { c.put(url.href, copy); });
     }

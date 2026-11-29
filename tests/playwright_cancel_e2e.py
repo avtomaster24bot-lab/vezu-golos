@@ -52,7 +52,26 @@ def cancel_with_reason(page, label):
     page.wait_for_function("() => !document.querySelector('.sheet')", timeout=10000)
 
 
+def assert_not_restored(page, cancelled_id, who):
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_timeout(1500)
+    close_overlays(page)
+    saved = page.evaluate("""() => {
+      try { const s = JSON.parse(localStorage.getItem('vg-active-req')||'null'); return s && s.id; }
+      catch(e){ return null; }
+    }""")
+    if cancelled_id and saved == cancelled_id:
+        raise SystemExit("%s restored cancelled id after reload: %s" % (who, saved))
+    body = (page.inner_text("body") or "").lower()
+    if who == "driver" and page.locator("#dodeliver, #cancelreq.btn-xl").count() and "работе" in body:
+        raise SystemExit("driver in-work after reload of cancelled job: " + body[:400])
+    if who == "client" and (page.locator(".clock, #rebroadcast, #closereq, [data-agree]").count() or "ждём водителя" in body or "водитель отменил" in body):
+        raise SystemExit("client cancelled request came back after reload: " + body[:400])
+    print("RELOAD_GONE_OK", who, cancelled_id)
+
+
 def req_id(page):
+
     return page.evaluate("""() => {
       try { const s = JSON.parse(localStorage.getItem('vg-active-req')||'null'); return s && s.id; }
       catch(e){ return null; }
@@ -130,6 +149,8 @@ def main():
         )
         shots.append(shot(drv, "cancel-driver-after-client"))
         print("PATH_CLIENT_CANCEL_OK")
+        assert_not_restored(cli, rid2, "client")
+        assert_not_restored(drv, rid2, "driver")
         # After cancel, a new request must appear on the driver feed (not the old in-work screen)
         fill_client_request(cli, cargo="стройматериалы", price=12000)
         close_overlays(cli)
@@ -170,6 +191,8 @@ def main():
         )
         shots.append(shot(cli, "cancel-client-closed-after-driver"))
         print("PATH_CLIENT_CLOSE_AFTER_DRIVER_OK")
+        assert_not_restored(cli, rid3, "client")
+        assert_not_restored(drv, rid3, "driver")
         ctxD.close(); brD.close()
         ctxC.close(); brC.close()
 

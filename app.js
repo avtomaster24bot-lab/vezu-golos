@@ -31,6 +31,35 @@
       if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v));
     } catch (e) { return null; }
   }
+  var VG_KEEP = {
+    'vg-key': 1, 'vg-dev': 1, 'vg-role': 1, 'vg-city': 1, 'vg-city-prompted': 1,
+    'vg-muted': 1, 'vg-installed': 1, 'vg-push-asked': 1, 'vg-client-phone': 1, 'vg-state-v1': 1
+  };
+  function wipeJobLocal() {
+    ls('vg-active-req', null);
+    ls('vg-seen-offers', null);
+    if (typeof state !== 'undefined' && state) {
+      state.seenOffers = {};
+      state.offers = [];
+      state.match = null;
+    }
+  }
+  function isLiveRequest(r) {
+    if (!r || !r.id || r.stale) return false;
+    if (r.status === 'cancelled' || r.status === 'expired') return false;
+    return r.status === 'open' || r.status === 'taken' || r.status === 'delivered' || r.status === 'done';
+  }
+  function purgeStaleLocal() {
+    try {
+      if (ls('vg-state-v1') === 1) return;
+      for (var i = localStorage.length - 1; i >= 0; i--) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('vg-') === 0 && !VG_KEEP[k]) localStorage.removeItem(k);
+      }
+      ls('vg-state-v1', 1);
+    } catch (e) {}
+  }
+  purgeStaleLocal();
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
   function $(id) { return document.getElementById(id); }
   function rnd(n) {
@@ -1189,12 +1218,10 @@
   }
 
   function hasStoredRequest() {
-    if (state.req && state.req.id && state.req.status !== 'cancelled' && !state.req.stale) return true;
-    var saved = ls('vg-active-req');
-    return !!(saved && saved.id);
+    return isLiveRequest(state.req);
   }
   function persistActive() {
-    if (!state.req || !state.req.id) { ls('vg-active-req', null); return; }
+    if (!isLiveRequest(state.req)) { wipeJobLocal(); return; }
     ls('vg-active-req', {
       id: state.req.id,
       tick: state.tick,
@@ -1320,8 +1347,8 @@
   }
   function clearActive(notice) {
     var cancelledId = state.req && state.req.id;
-    state.req = null; state.offers = []; state.match = null; state.waitExpired = false;
-    ls('vg-active-req', null);
+    state.req = null; state.offers = []; state.match = null; state.waitExpired = false; state.reqStatus = '';
+    wipeJobLocal();
     if (state.taken && cancelledId && state.taken.id === cancelledId) {
       var resumeFeed = state.role === 'driver' && (state.screen === 'd-taken' || state.screen === 'd-feed' || state.screen === 'd-offer');
       clearTaken();
@@ -1349,13 +1376,14 @@
     markRole('client');
     startReqPoll();
     rpc('vg_request_get', { p_dev: devToken(), p_id: state.req.id }).then(function (r) {
+      if (!isLiveRequest(r)) { wipeJobLocal(); state.req = null; go('c-tons', speakIt); return; }
       applyRequest(r, { open: true, speak: speakIt !== false });
-    }).catch(function () { go('c-tons', speakIt); });
+    }).catch(function () { wipeJobLocal(); state.req = null; go('c-tons', speakIt); });
   }
   function restoreActive() {
     return rpc('vg_client_active', { p_dev: devToken() }).then(function (r) {
       var saved = ls('vg-active-req');
-      if (r && r.id) {
+      if (isLiveRequest(r)) {
         state.req = r;
         if (saved && saved.id === r.id) {
           state.tick = saved.tick || Date.now();
@@ -1373,18 +1401,11 @@
         }
         persistActive();
         applyRequest(r, { fromVisible: tabOpen(), open: false });
-      } else if (saved && saved.id) {
-        state.req = { id: saved.id };
-        state.tick = saved.tick || Date.now();
-        state.tons = saved.tons || 0;
-        state.cargo = saved.cargo || '';
-        state.price = saved.price;
-        state.waitExpired = !!saved.waitExpired;
-        return rpc('vg_request_get', { p_dev: devToken(), p_id: saved.id }).then(function (rr) {
-          applyRequest(rr, { fromVisible: tabOpen() });
-        }).catch(function () { ls('vg-active-req', null); });
+      } else {
+        wipeJobLocal();
+        state.req = null;
       }
-    }).catch(function () {});
+    }).catch(function () { wipeJobLocal(); state.req = null; });
   }
   var CANCEL_REASONS = ['Сломалась машина', 'Не договорились', 'Клиент не отвечает', 'Другое'];
   function cancelJobId() {
@@ -1893,7 +1914,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v15', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v16', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
