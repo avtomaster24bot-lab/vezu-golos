@@ -322,7 +322,7 @@
     function close() { el.remove(); }
     el.addEventListener('click', function (e) { if (e.target === el || e.target.closest('[data-close]')) close(); });
     document.body.appendChild(el);
-    return { el: el, close: close, querySelector: function (s) { return el.querySelector(s); } };
+    return { el: el, close: close, querySelector: function (s) { return el.querySelector(s); }, querySelectorAll: function (s) { return el.querySelectorAll(s); } };
   }
 
   /* ---------- установка и шаринг ---------- */

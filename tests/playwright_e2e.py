@@ -161,7 +161,7 @@ def main():
         drv.wait_for_selector("#ctrp")
         drv.fill("#ctrp", "12000")
         drv.locator("#ctrok").click()
-        drv.wait_for_function("() => document.body.innerText.indexOf('Ждём') >= 0 || document.body.innerText.indexOf('12 000') >= 0", timeout=15000)
+        drv.wait_for_function("() => !document.querySelector('.sheet') && document.body.innerText.indexOf('Ждём ответа') >= 0", timeout=15000)
 
         cli.wait_for_function("() => document.body.innerText.indexOf('предлагает') >= 0", timeout=20000)
         shots.append(shot(cli, "client-counter"))
@@ -198,7 +198,7 @@ def main():
         drv.wait_for_selector("#ctrp")
         drv.fill("#ctrp", "12000")
         drv.locator("#ctrok").click()
-        drv.wait_for_function("() => document.body.innerText.indexOf('Ждём') >= 0", timeout=15000)
+        drv.wait_for_function("() => !document.querySelector('.sheet') && document.body.innerText.indexOf('Ждём ответа') >= 0", timeout=15000)
         cli.wait_for_function("() => document.body.innerText.indexOf('предлагает') >= 0", timeout=20000)
         cli.locator("[data-decline]").first.click()
         cli.wait_for_function("() => document.body.innerText.indexOf('Ищем') >= 0 || document.body.innerText.indexOf('машины') >= 0 || document.body.innerText.indexOf('предлагает') < 0", timeout=15000)
