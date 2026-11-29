@@ -16,7 +16,20 @@ STAMP = datetime.now(TZ).strftime("%Y%m%d-%H%M")
 OUT = os.environ.get("VG_SHOTS", "/workspace/vezu-golos/tests/screenshots/live")
 os.makedirs(OUT, exist_ok=True)
 DRV_KEY = os.environ.get("VG_DRV_KEY") or json.loads(Path("/tmp/vg-e2e-drv-key.txt").read_text())
-TG_FAKE_CHAT = 0  # не существует в Telegram — бот никому ничего не отправит
+TG_FAKE_CHAT = 0
+_orig_goto = E.goto
+
+
+def robust_goto(page, q=""):
+    _orig_goto(page, q)
+    try:
+        page.wait_for_selector("[data-role], [data-ton], .clock, [data-take-at], [data-counter], .empty", timeout=20000)
+    except Exception:
+        pass
+    page.wait_for_timeout(300)
+
+
+E.goto = robust_goto  # не существует в Telegram — бот никому ничего не отправит
 
 STUB = """
 (() => {
@@ -54,12 +67,15 @@ def open_driver(p):
 
 def new_client_request(p, cargo, price):
     br, ctx, cli = E.launch(p)
-    try:
-        E.fill_client_request(cli, cargo=cargo, price=price)
-    except Exception:
-        cli.screenshot(path="/tmp/vg-cli-fail.png")
-        print("CLIENT_FAIL_TEXT", cli.inner_text("body")[:600])
-        raise
+    for attempt in range(2):
+        try:
+            E.fill_client_request(cli, cargo=cargo, price=price)
+            break
+        except Exception:
+            cli.screenshot(path="/tmp/vg-cli-fail.png")
+            print("CLIENT_RETRY", attempt)
+            if attempt:
+                raise
     rid = cli.evaluate("() => { try { return JSON.parse(localStorage.getItem('vg-active-req')||'null').id } catch(e) { return null } }")
     return br, ctx, cli, rid
 

@@ -36,7 +36,7 @@
   var VG_KEEP = {
     'vg-key': 1, 'vg-dev': 1, 'vg-role': 1, 'vg-city': 1, 'vg-city-prompted': 1,
     'vg-muted': 1, 'vg-installed': 1, 'vg-push-asked': 1, 'vg-client-phone': 1, 'vg-state-v1': 1,
-    'vg-feed-seen': 1, 'vg-alerts-hide': 1
+    'vg-feed-seen': 1, 'vg-alerts-hide': 1, 'vg-tg-link': 1
   };
   function wipeJobLocal() {
     ls('vg-active-req', null);
@@ -1977,14 +1977,21 @@
       if (state.screen === 'd-feed' || state.screen === 'd-profile') render();
     }).catch(function () {});
   }
-  function tgLinkFresh() { return state.tgLink && Date.now() - state.tgLink.at < 20 * 60 * 1000; }
+  function tgLinkFresh() {
+    if (!state.tgLink) { var saved = ls('vg-tg-link'); if (saved && saved.url && saved.k === driverKey().slice(0, 6)) state.tgLink = saved; }
+    return state.tgLink && Date.now() - state.tgLink.at < 25 * 60 * 1000;
+  }
+  function keepTgLink(url) {
+    state.tgLink = url ? { url: url, at: Date.now(), k: driverKey().slice(0, 6) } : null;
+    ls('vg-tg-link', state.tgLink);
+  }
   function prefetchTgLink() {
     if (tgLinkFresh() || state.tgLinkBusy || state.role !== 'driver') return;
     state.tgLinkBusy = true;
     rpc('vg_tg_link_start', { p_key: driverKey(), p_dev: devToken() }).then(function (j) {
       state.tgLinkBusy = false;
       if (j && j.url) {
-        state.tgLink = { url: j.url, at: Date.now() };
+        keepTgLink(j.url);
         document.querySelectorAll('[data-tg-link]').forEach(function (a) { a.setAttribute('href', j.url); });
       }
     }).catch(function () { state.tgLinkBusy = false; });
@@ -2030,12 +2037,11 @@
         if (!tgLinkFresh()) {
           ev.preventDefault();
           rpc('vg_tg_link_start', { p_key: driverKey(), p_dev: devToken() }).then(function (j) {
-            if (j && j.url) { state.tgLink = { url: j.url, at: Date.now() }; location.href = j.url; }
+            if (j && j.url) { keepTgLink(null); location.href = j.url; }
           }).catch(function (e) { toast(humanErr(e.message)); });
           return;
         }
-        state.tgLink.at = 0; /* ссылка одноразовая: следующую возьмём новую */
-        setTimeout(prefetchTgLink, 3000);
+        keepTgLink(null); /* ссылка одноразовая: следующую возьмём новую, если понадобится */
       });
     });
     document.querySelectorAll('[data-tg-off],[data-tg-on]').forEach(function (b) {
@@ -2271,7 +2277,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v18', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v20', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
