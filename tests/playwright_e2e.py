@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""390px E2E for ВЕЗУ Голос: driver register, client request, Беру, no-response list, PWA, share."""
-import os, json, tempfile, time
+"""390px E2E for ВЕЗУ Голос: cargo/price, counter-agree, accept-at-price, decline, fallback list."""
+import os, json, time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -56,6 +56,50 @@ def close_city_if_open(page):
         page.wait_for_timeout(200)
 
 
+def open_driver(p, drv_key):
+    extras = "try{ if(%r){ localStorage.setItem('vg-key', %r); localStorage.setItem('vg-role', %s);} }catch(e){}\n" % (
+        drv_key, drv_key, json.dumps(json.dumps("driver"))
+    )
+    br, ctx, page = launch(p, extras=extras)
+    goto(page)
+    close_city_if_open(page)
+    page.wait_for_timeout(800)
+    if page.locator("[data-role=driver]").count() and page.locator("[data-take-at], [data-counter], .empty").count() == 0:
+        page.locator("[data-role=driver]").click()
+        page.wait_for_timeout(800)
+    return br, ctx, page
+
+
+def fill_client_request(cli, *, cargo="мебель", price=10000, wait_q="", shots=None, shot_cargo=False, shot_price=False):
+    goto(cli, wait_q)
+    close_city_if_open(cli)
+    if cli.locator("[data-role=client]").count():
+        cli.locator("[data-role=client]").click()
+    cli.wait_for_selector("[data-ton='3000']")
+    cli.locator("[data-ton='3000']").click()
+    cli.wait_for_selector("[data-cargo]")
+    if shot_cargo and shots is not None:
+        shots.append(shot(cli, "cargo-step"))
+    cli.locator("[data-cargo='%s']" % cargo).click()
+    cli.wait_for_selector("#price, [data-price], [data-price-neg]")
+    if shot_price and shots is not None:
+        shots.append(shot(cli, "price-step"))
+    if price is None:
+        cli.locator("[data-price-neg]").click()
+    else:
+        chip = cli.locator("[data-price='%s']" % price)
+        if chip.count():
+            chip.click()
+        else:
+            cli.fill("#price", str(price))
+            cli.locator("#goprice").click()
+    cli.wait_for_selector("#phone, .clock")
+    if cli.locator("#phone").count():
+        cli.fill("#phone", CLI_PHONE)
+        cli.locator("#gosend").click()
+    cli.wait_for_selector(".clock", timeout=15000)
+
+
 def main():
     shots = []
     with sync_playwright() as p:
@@ -70,7 +114,7 @@ def main():
 
         # ----- driver registration -----
         page.locator("[data-role=driver]").click()
-        page.wait_for_selector("#dreg, [data-take], .empty", timeout=20000)
+        page.wait_for_selector("#dreg, [data-take-at], [data-counter], .empty", timeout=20000)
         close_city_if_open(page)
         if page.locator("#dreg").count():
             page.locator("#dreg").click()
@@ -100,54 +144,72 @@ def main():
         print("driver registered, key len", len(drv_key or ""))
         ctx.close(); br.close()
 
-        # ----- client request, driver takes -----
+        # ----- A: 3 т + Мебель + 10 000 → driver counters 12 000 → client agrees -----
         brC, ctxC, cli = launch(p)
-        goto(cli)
-        close_city_if_open(cli)
-        cli.locator("[data-role=client]").click()
-        cli.wait_for_selector("[data-ton='3000']")
-        shots.append(shot(cli, "client-tonnage"))
-        cli.locator("[data-ton='3000']").click()
-        cli.wait_for_selector("#phone, .clock")
-        if cli.locator("#phone").count():
-            cli.fill("#phone", CLI_PHONE)
-            cli.locator("#gosend").click()
-        cli.wait_for_selector(".clock", timeout=15000)
-        shots.append(shot(cli, "countdown"))
+        fill_client_request(cli, cargo="мебель", price=10000, shots=shots, shot_cargo=True, shot_price=True)
+        brD, ctxD, drv = open_driver(p, drv_key)
+        drv.wait_for_selector("[data-take-at], [data-counter]", timeout=20000)
+        feed_txt = drv.locator("#app").inner_text()
+        if "Мебель" not in feed_txt and "мебель" not in feed_txt.lower():
+            raise SystemExit("cargo missing on driver card: " + feed_txt[:400])
+        if "10 000" not in feed_txt and "10000" not in feed_txt:
+            raise SystemExit("price missing on driver card: " + feed_txt[:400])
+        if drv.locator("[data-take-at]").count() == 0 or drv.locator("[data-counter]").count() == 0:
+            raise SystemExit("driver card missing two buttons: " + feed_txt[:400])
+        shots.append(shot(drv, "driver-card-buttons"))
+        drv.locator("[data-counter]").first.click()
+        drv.wait_for_selector("#ctrp")
+        drv.fill("#ctrp", "12000")
+        drv.locator("#ctrok").click()
+        drv.wait_for_function("() => document.body.innerText.indexOf('Ждём') >= 0 || document.body.innerText.indexOf('12 000') >= 0", timeout=15000)
 
-        extras = "try{ if(%r){ localStorage.setItem('vg-key', %r); localStorage.setItem('vg-role', %s);} }catch(e){}\n" % (
-            drv_key, drv_key, json.dumps(json.dumps("driver"))
-        )
-        brD, ctxD, drv = launch(p, extras=extras)
-        goto(drv)
-        close_city_if_open(drv)
-        # should land on feed
-        drv.wait_for_timeout(800)
-        # if role screen, click driver
-        if drv.locator("[data-role=driver]").count() and drv.locator("[data-take]").count() == 0:
-            drv.locator("[data-role=driver]").click()
-            drv.wait_for_timeout(800)
-        drv.wait_for_selector("[data-take]", timeout=20000)
-        shots.append(shot(drv, "driver-feed"))
-        drv.locator("[data-take]").first.click()
+        cli.wait_for_function("() => document.body.innerText.indexOf('предлагает') >= 0", timeout=20000)
+        shots.append(shot(cli, "client-counter"))
+        cli.locator("[data-agree]").first.click()
+        cli.wait_for_function("() => document.body.innerText.indexOf('принята') >= 0 || document.body.innerText.indexOf('Позвонить') >= 0", timeout=20000)
+        shots.append(shot(cli, "client-accepted"))
+        accepted = cli.locator("#app").inner_text()
+        if "123ABC02" not in accepted and "Позвонить" not in accepted:
+            raise SystemExit("client match missing driver: " + accepted[:400])
+
+        drv.wait_for_function("() => document.body.innerText.indexOf('согласился') >= 0 || document.body.innerText.indexOf('Позвонить') >= 0", timeout=20000)
+        print("PATH_A_OK counter-agree")
+        ctxD.close(); brD.close()
+        ctxC.close(); brC.close()
+
+        # ----- B: driver accepts at the client's price -----
+        brC, ctxC, cli = launch(p)
+        fill_client_request(cli, cargo="мебель", price=10000)
+        brD, ctxD, drv = open_driver(p, drv_key)
+        drv.wait_for_selector("[data-take-at]", timeout=20000)
+        drv.locator("[data-take-at]").first.click()
         drv.wait_for_function("() => document.body.innerText.indexOf('взяли') >= 0 || document.body.innerText.indexOf('Позвонить') >= 0", timeout=15000)
+        cli.wait_for_function("() => document.body.innerText.indexOf('принята') >= 0 || document.body.innerText.indexOf('Позвонить') >= 0", timeout=20000)
+        print("PATH_B_OK accept-at-price")
+        ctxD.close(); brD.close()
+        ctxC.close(); brC.close()
 
-        cli.wait_for_function("() => document.body.innerText.indexOf('откликнулся') >= 0 || document.body.innerText.indexOf('Позвонить') >= 0", timeout=20000)
-        shots.append(shot(cli, "client-match"))
+        # ----- C: decline path -----
+        brC, ctxC, cli = launch(p)
+        fill_client_request(cli, cargo="мебель", price=10000)
+        brD, ctxD, drv = open_driver(p, drv_key)
+        drv.wait_for_selector("[data-counter]", timeout=20000)
+        drv.locator("[data-counter]").first.click()
+        drv.wait_for_selector("#ctrp")
+        drv.fill("#ctrp", "12000")
+        drv.locator("#ctrok").click()
+        drv.wait_for_function("() => document.body.innerText.indexOf('Ждём') >= 0", timeout=15000)
+        cli.wait_for_function("() => document.body.innerText.indexOf('предлагает') >= 0", timeout=20000)
+        cli.locator("[data-decline]").first.click()
+        cli.wait_for_function("() => document.body.innerText.indexOf('Ищем') >= 0 || document.body.innerText.indexOf('машины') >= 0 || document.body.innerText.indexOf('предлагает') < 0", timeout=15000)
+        drv.wait_for_function("() => document.body.innerText.indexOf('отказался') >= 0", timeout=20000)
+        print("PATH_C_OK decline")
         ctxD.close(); brD.close()
         ctxC.close(); brC.close()
 
         # ----- no-response list (?wait=5) -----
         brC, ctxC, cli = launch(p)
-        goto(cli, "?wait=5")
-        close_city_if_open(cli)
-        cli.locator("[data-role=client]").click()
-        cli.wait_for_selector("[data-ton='3000']")
-        cli.locator("[data-ton='3000']").click()
-        if cli.locator("#phone").count():
-            cli.fill("#phone", CLI_PHONE)
-            cli.locator("#gosend").click()
-        cli.wait_for_selector(".clock", timeout=15000)
+        fill_client_request(cli, cargo="мебель", price=10000, wait_q="?wait=5")
         cli.wait_for_function("() => document.body.innerText.indexOf('Все машины') >= 0 || document.body.innerText.indexOf('звоните напрямую') >= 0 || document.body.innerText.indexOf('пока нет') >= 0", timeout=20000)
         if cli.locator(".card-drv img").count():
             try: cli.locator(".card-drv img").first.evaluate("el => el.complete && el.naturalWidth > 0")

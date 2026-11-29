@@ -105,3 +105,11 @@ h1 span{background:linear-gradient(90deg,var(--acc1),var(--acc2));-webkit-backgr
 @media (display-mode:standalone){
   .only-browser{display:none!important}
 }
+
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.chips .qchip{margin:0;font-size:18px;min-height:48px;padding:12px 16px}
+.btn-ok{background:#1d3b2a;border:1px solid #2f6d4a;color:var(--txt)}
+.btn-no{background:#3b1d24;border:1px solid #6d2f3d;color:var(--txt)}
+.price-big{font-size:32px;font-weight:800;margin:8px 0 12px;text-align:center}
+.notice{background:#221c4a;border:1px solid var(--acc1);border-radius:18px;padding:14px;margin:0 0 14px;text-align:center;font-weight:700}
+.offer-card h2{color:#fff}

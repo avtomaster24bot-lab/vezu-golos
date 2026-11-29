@@ -10,6 +10,14 @@
     { kg: 3000, label: 'До 3 тонн', say: 'до трёх тонн', keys: '3 3000 три трех трёх третья' },
     { kg: 5000, label: 'До 5 тонн', say: 'до пяти тонн', keys: '5 5000 пять пятью' }
   ];
+  var CARGO = [
+    { id: 'мебель', label: '🛋 Мебель', say: 'мебель', keys: 'мебель диван шкаф кровать стол кресло' },
+    { id: 'стройматериалы', label: '🧱 Стройматериалы', say: 'стройматериалы', keys: 'строй материал кирпич цемент доски бетон' },
+    { id: 'переезд', label: '🚚 Переезд', say: 'переезд', keys: 'переезд переехать квартир офис вещей' },
+    { id: 'техника', label: '📺 Техника', say: 'техника', keys: 'техника холодильник стирал телевизор плита' },
+    { id: 'другое', label: '📦 Другое', say: 'другое', keys: 'другое прочее ещё еще' }
+  ];
+  var PRICE_CHIPS = [5000, 10000, 15000];
   var CITIES = ['Караганда', 'Алматы', 'Астана', 'Шымкент', 'Актобе', 'Тараз', 'Павлодар', 'Усть-Каменогорск', 'Семей', 'Атырау', 'Костанай', 'Кызылорда', 'Уральск', 'Петропавловск', 'Актау', 'Туркестан', 'Кокшетау', 'Талдыкорган', 'Экибастуз', 'Темиртау', 'Сарань', 'Балхаш', 'Жезказган', 'Риддер', 'Конаев', 'Каскелен', 'Степногорск', 'Жанаозен', 'Талгар'];
   var UA = navigator.userAgent || '';
   var IS_ANDROID = /Android/i.test(UA);
@@ -46,12 +54,94 @@
   function tonLabel(kg) { var t = TONS.filter(function (x) { return x.kg === kg; })[0]; return t ? t.label : (kg + ' кг'); }
   function tonSay(kg) { var t = TONS.filter(function (x) { return x.kg === kg; })[0]; return t ? t.say : ''; }
   function photoUrl(path) { return path ? BASE + '/storage/v1/object/public/vg_photos/' + path : ''; }
+  function plural(n, one, few, many) {
+    n = Math.abs(n) % 100; var n1 = n % 10;
+    if (n > 10 && n < 20) return many;
+    if (n1 === 1) return one;
+    if (n1 >= 2 && n1 <= 4) return few;
+    return many;
+  }
+  function ruTri(x, female) {
+    var ones = ['', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять'];
+    var onesF = ['', 'одна', 'две', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять'];
+    var teens = ['десять', 'одиннадцать', 'двенадцать', 'тринадцать', 'четырнадцать', 'пятнадцать', 'шестнадцать', 'семнадцать', 'восемнадцать', 'девятнадцать'];
+    var tens = ['', '', 'двадцать', 'тридцать', 'сорок', 'пятьдесят', 'шестьдесят', 'семьдесят', 'восемьдесят', 'девяносто'];
+    var hund = ['', 'сто', 'двести', 'триста', 'четыреста', 'пятьсот', 'шестьсот', 'семьсот', 'восемьсот', 'девятьсот'];
+    x = x % 1000;
+    var s = hund[Math.floor(x / 100)] || '';
+    var t = x % 100;
+    if (t >= 10 && t < 20) return [s, teens[t - 10]].filter(Boolean).join(' ');
+    return [s, tens[Math.floor(t / 10)], (female ? onesF : ones)[t % 10]].filter(Boolean).join(' ');
+  }
+  function ruNum(n) {
+    n = Math.round(Math.abs(+n || 0));
+    if (!n) return 'ноль';
+    var mil = Math.floor(n / 1e6), th = Math.floor((n % 1e6) / 1000), rest = n % 1000, parts = [];
+    if (mil) parts.push(ruTri(mil, false) + ' ' + plural(mil, 'миллион', 'миллиона', 'миллионов'));
+    if (th) parts.push(ruTri(th, true) + ' ' + plural(th, 'тысяча', 'тысячи', 'тысяч'));
+    if (rest) parts.push(ruTri(rest, false));
+    return parts.join(' ');
+  }
+  function priceFmt(n) {
+    if (n == null || n === '') return 'Цена договорная';
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₸';
+  }
+  function priceSay(n) {
+    if (n == null || n === '') return 'цена договорная';
+    return ruNum(n) + ' тенге';
+  }
+  function parseRuInt(s) {
+    var map = {
+      ноль: 0, один: 1, одна: 1, два: 2, две: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9,
+      десять: 10, одиннадцать: 11, двенадцать: 12, тринадцать: 13, четырнадцать: 14, пятнадцать: 15,
+      шестнадцать: 16, семнадцать: 17, восемнадцать: 18, девятнадцать: 19,
+      двадцать: 20, тридцать: 30, сорок: 40, пятьдесят: 50, шестьдесят: 60, семьдесят: 70, восемьдесят: 80, девяносто: 90,
+      сто: 100, двести: 200, триста: 300, четыреста: 400, пятьсот: 500, шестьсот: 600, семьсот: 700, восемьсот: 800, девятьсот: 900
+    };
+    var parts = String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^а-я0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+    var n = 0, cur = 0, got = false;
+    parts.forEach(function (w) {
+      if (/^\d+$/.test(w)) { cur += +w; got = true; return; }
+      if (w === 'тысяча' || w === 'тысячи' || w === 'тысяч') { cur = (cur || 1) * 1000; n += cur; cur = 0; got = true; return; }
+      if (w === 'миллион' || w === 'миллиона' || w === 'миллионов') { cur = (cur || 1) * 1e6; n += cur; cur = 0; got = true; return; }
+      if (map[w] != null) { cur += map[w]; got = true; }
+    });
+    return got ? n + cur : null;
+  }
+  function parsePrice(s) {
+    s = String(s || '').toLowerCase().replace(/ё/g, 'е');
+    if (/договор/.test(s)) return { negotiable: true };
+    var digits = s.replace(/[^\d]/g, '');
+    if (digits.length >= 3 && digits.length <= 8 && !/[а-я]/.test(s.replace(/тенге|тнг|тг/g, ''))) return { n: +digits };
+    var n = parseRuInt(s);
+    if (n && n >= 500) return { n: n };
+    if (digits.length >= 3 && digits.length <= 8) return { n: +digits };
+    return null;
+  }
+  function parseCargo(s) {
+    s = String(s || '').toLowerCase().replace(/ё/g, 'е');
+    for (var i = 0; i < CARGO.length; i++) {
+      var keys = CARGO[i].keys.split(' ');
+      for (var k = 0; k < keys.length; k++) if (keys[k].length > 2 && s.indexOf(keys[k]) >= 0) return CARGO[i];
+    }
+    return null;
+  }
+  function reqSay(r) {
+    var parts = ['Новая заявка'];
+    if (r.tonnage_kg) parts.push(tonSay(r.tonnage_kg).replace(/^до /, ''));
+    if (r.cargo) parts.push(r.cargo);
+    parts.push(priceSay(r.price_tenge));
+    return parts.join('. ') + '.';
+  }
+  function tabOpen() { return document.visibilityState !== 'hidden'; }
   function humanErr(m) {
     m = String(m || '');
     if (/bad_phone/.test(m)) return 'Проверьте телефон';
     if (/phone_taken/.test(m)) return 'Этот телефон уже зарегистрирован';
     if (/need_consent/.test(m)) return 'Нужно согласие на обработку данных';
-    if (/already/.test(m)) return 'Заявку уже взяли';
+    if (/already/.test(m)) return 'Заявку уже взяли или предложение уже рассмотрено';
+    if (/bad_price|need_price/.test(m)) return 'Укажите цену от 500 ₸';
+    if (/no_offer/.test(m)) return 'Предложение уже недействительно';
     if (/no_driver|need_photo/.test(m)) return 'Сначала закончите регистрацию и фото машины';
     if (/Failed to fetch|NetworkError|aborted/i.test(m)) return 'Нет связи, попробуйте ещё раз';
     return m || 'Ошибка';
@@ -93,6 +183,7 @@
   }
   function speak(text, force) {
     if (!text || (muted && !force)) return;
+    if (!tabOpen()) return;
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
     try { speechSynthesis.cancel(); } catch (e) {}
     var u = new SpeechSynthesisUtterance(text);
@@ -101,6 +192,7 @@
     try { speechSynthesis.speak(u); } catch (e) {}
   }
   function chime() {
+    if (!tabOpen()) return;
     try {
       var ac = new (window.AudioContext || window.webkitAudioContext)();
       if (ac.resume) ac.resume();
@@ -308,7 +400,7 @@
   }
 
   /* ---------- состояние и экраны ---------- */
-  var state = { role: ls('vg-role') || '', screen: 'role', me: null, req: null, tons: 0, phone: ls('vg-client-phone') || '', photo: null, plate: '', err: '', tick: 0, left: 0, feed: [], match: null, list: [], seenIds: {} };
+  var state = { role: ls('vg-role') || '', screen: 'role', me: null, req: null, tons: 0, cargo: '', phone: ls('vg-client-phone') || '', photo: null, plate: '', err: '', notice: '', tick: 0, left: 0, feed: [], match: null, list: [], offers: [], seenIds: {}, seenDecisions: {}, price: undefined, waitExpired: false, taken: null, pendingOffer: null };
   var tickTimer = 0, pollTimer = 0, feedTimer = 0;
 
   function setRole(role, speakIt) {
@@ -331,17 +423,21 @@
     var m = {
       'role': 'Вы водитель или вам нужна перевозка?',
       'c-tons': 'Какой тоннаж нужен? Чем больше тоннаж, тем дороже услуга.',
+      'c-cargo': 'Что везти? Мебель, стройматериалы, переезд, техника или свой вариант. Можно пропустить.',
+      'c-price': 'Ваша цена в тенге. Можно сказать голосом или выбрать договорную.',
       'c-phone': 'Назовите или введите телефон, чтобы водитель мог вам позвонить.',
       'c-wait': 'Ищем машину. Ждём отклик водителя.',
-      'c-match': state.match ? ('Водитель откликнулся. ' + (state.match.plate ? 'Номер ' + state.match.plate + '. ' : '') + 'Телефон ' + speakDigits(state.match.phone)) : 'Водитель откликнулся.',
-      'c-list': 'Никто не откликнулся, вот все машины, звоните напрямую.',
+      'c-offer': (state.offers[0] ? ('Водитель предлагает ' + priceSay(state.offers[0].price_tenge)) : 'Водитель предложил свою цену.'),
+      'c-match': state.match ? ('Ваша заявка принята. ' + (state.match.plate ? 'Водитель, машина ' + state.match.plate + ', едет. ' : 'Водитель едет. ') + 'Телефон ' + speakDigits(state.match.phone)) : 'Ваша заявка принята.',
+      'c-list': state.offers.length ? 'Есть предложения по цене, и вот все машины города.' : 'Никто не откликнулся, вот все машины, звоните напрямую.',
       'd-start': 'Зарегистрируйтесь: телефон, фото машины с номером и тоннаж.',
       'd-phone': 'Назовите или введите ваш телефон.',
       'd-photo': 'Сфотографируйте машину так, чтобы был виден номер. Можно выбрать фото из галереи.',
       'd-tons': 'Какой тоннаж возите?',
       'd-consent': 'Подтвердите согласие: телефон и фото машины будут показаны клиентам.',
       'd-feed': 'Заявки вашего города. Как появится новая — скажу.',
-      'd-taken': state.taken ? ('Клиент: телефон ' + speakDigits(state.taken.client_phone)) : 'Заявку взяли.'
+      'd-offer': state.pendingOffer ? ('Ждём ответа клиента на вашу цену, ' + priceSay(state.pendingOffer.price_tenge)) : 'Ждём ответа клиента.',
+      'd-taken': state.taken ? ((state.takenKind === 'agree' ? 'Клиент согласился. ' : 'Заявку взяли. ') + 'Телефон ' + speakDigits(state.taken.client_phone)) : 'Заявку взяли.'
     };
     return m[state.screen] || '';
   }
@@ -370,6 +466,36 @@
       '</article>';
   }
 
+  function offerCards(offers) {
+    if (!offers || !offers.length) return '';
+    return offers.map(function (o, i) {
+      var img = o.photo_path ? '<img src="' + esc(photoUrl(o.photo_path)) + '" alt="Машина">' : '';
+      return '<article class="card-drv offer-card" data-offer="' + esc(o.id) + '">' + img +
+        '<h2>Водитель предлагает ' + esc(priceFmt(o.price_tenge)) + '</h2>' +
+        '<p>' + esc(o.plate || 'Машина') + (o.tonnage_kg ? ' · ' + esc(tonLabel(o.tonnage_kg)) : '') +
+        (i === 0 && offers.length > 1 ? ' · первое из ' + offers.length : '') + '</p>' +
+        '<div class="row-btns"><button type="button" class="btn btn-ok" data-agree="' + esc(o.id) + '">Согласен</button>' +
+        '<button type="button" class="btn btn-no" data-decline="' + esc(o.id) + '">Отказаться</button></div></article>';
+    }).join('');
+  }
+  function feedCard(r) {
+    var off = r.my_offer;
+    var lines = [r.city || ''];
+    if (r.cargo) lines.push(r.cargo);
+    lines.push(priceFmt(r.price_tenge));
+    var acts = '';
+    if (off && off.status === 'pending') {
+      acts = '<p class="status">Ждём ответа клиента на ' + esc(priceFmt(off.price_tenge)) + '</p>';
+    } else {
+      if (off && off.status === 'declined') acts += '<p class="notice">Клиент отказался от прошлой цены</p>';
+      if (r.price_tenge != null) {
+        acts += '<button type="button" class="btn btn-grad btn-xl" data-take-at="' + esc(r.id) + '" data-sum="' + esc(r.price_tenge) + '">✅ Беру за ' + esc(priceFmt(r.price_tenge)) + '</button>';
+      }
+      acts += '<button type="button" class="btn btn-card btn-xl" data-counter="' + esc(r.id) + '">💬 Своя цена</button>';
+    }
+    return '<article class="card-drv"><h2>' + esc(tonLabel(r.tonnage_kg)) + '</h2><p>' + esc(lines.filter(Boolean).join(' · ')) + '</p>' + acts + '</article>';
+  }
+
   function render() {
     var app = $('app'), h = '';
     if (state.screen === 'role') {
@@ -380,6 +506,22 @@
         '</div>';
     } else if (state.screen === 'c-tons') {
       h = '<h1>Какая <span>машина</span> нужна?</h1>' + tonsHtml();
+    } else if (state.screen === 'c-cargo') {
+      h = '<h1>Что <span>везти</span>?</h1><p class="lead">Выберите, скажите голосом или напишите</p>' +
+        '<div class="stack">' + CARGO.map(function (c) {
+          return '<button type="button" class="btn btn-card btn-xl" data-cargo="' + esc(c.id) + '">' + esc(c.label) + '</button>';
+        }).join('') + '</div>' +
+        '<label class="fld"><span>Свой вариант</span><input class="inp" id="cargo-txt" maxlength="120" placeholder="Например: пианино, окна…" value="' + esc(state.cargo || '') + '"></label>' +
+        '<button type="button" class="btn btn-grad btn-xl" id="gocargo">Далее</button>' +
+        '<button type="button" class="btn btn-glass" id="skipcargo">Пропустить</button>';
+    } else if (state.screen === 'c-price') {
+      h = '<h1>Ваша цена, <span>₸</span></h1><p class="lead">Водитель подтвердит её или предложит свою</p>' +
+        '<label class="fld"><span>Сумма, тенге</span><input class="inp" id="price" inputmode="numeric" pattern="[0-9]*" placeholder="10 000" value="' + esc(state.price ? String(state.price) : '') + '"></label>' +
+        '<div class="chips">' + PRICE_CHIPS.map(function (n) {
+          return '<button type="button" class="qchip' + (state.price === n ? ' on' : '') + '" data-price="' + n + '">' + esc(priceFmt(n)) + '</button>';
+        }).join('') +
+        '<button type="button" class="qchip' + (state.price === null ? ' on' : '') + '" data-price-neg="1">Цена договорная</button></div>' +
+        '<button type="button" class="btn btn-grad btn-xl" id="goprice">Далее</button>';
     } else if (state.screen === 'c-phone') {
       h = '<h1>Ваш <span>телефон</span></h1><p class="lead">Чтобы водитель мог позвонить</p>' +
         '<label class="fld"><span>Телефон</span><input class="inp" id="phone" inputmode="tel" type="tel" placeholder="+7 7__ ___ __ __" value="' + esc(fmtPhone(state.phone)) + '"></label>' +
@@ -387,11 +529,16 @@
     } else if (state.screen === 'c-wait') {
       h = '<div class="search"><div class="radar" aria-hidden="true"></div>' +
         '<div class="clock" id="clock">3:00</div><p class="status">Ищем машину…</p></div>';
+    } else if (state.screen === 'c-offer') {
+      h = '<h1>Водитель <span>предлагает</span> цену</h1>' + offerCards(state.offers);
     } else if (state.screen === 'c-match' && state.match) {
-      h = '<h1>Водитель <span>откликнулся</span></h1>' + driverCard(state.match);
+      h = '<h1>Заявка <span>принята</span></h1>' +
+        (state.req && state.req.agreed_price ? '<p class="lead">Цена ' + esc(priceFmt(state.req.agreed_price)) + '</p>' : '') +
+        driverCard(state.match);
     } else if (state.screen === 'c-list') {
-      h = '<h1>Все <span>машины</span> города</h1><p class="lead">Никто не откликнулся — звоните напрямую</p>' +
-        (state.list.length ? state.list.map(function (d) { return driverCard(d); }).join('') : '<p class="empty">В этом городе пока нет машин на такой тоннаж. Попробуйте позже или другой город.</p>');
+      h = '<h1>Все <span>машины</span> города</h1>' +
+        (state.offers.length ? offerCards(state.offers) : '<p class="lead">Никто не откликнулся — звоните напрямую</p>') +
+        (state.list.length ? state.list.map(function (d) { return driverCard(d); }).join('') : (state.offers.length ? '' : '<p class="empty">В этом городе пока нет машин на такой тоннаж. Попробуйте позже или другой город.</p>'));
     } else if (state.screen === 'd-start') {
       h = '<h1>Регистрация <span>водителя</span></h1><p class="lead">Телефон, фото машины с номером, тоннаж — и всё</p>' +
         '<button type="button" class="btn btn-grad btn-xl" id="dreg">Зарегистрироваться</button>';
@@ -416,13 +563,20 @@
         '<button type="button" class="btn btn-grad btn-xl" id="gosave">Готово</button>';
     } else if (state.screen === 'd-feed') {
       h = '<h1>Заявки <span>сейчас</span></h1>' +
-        (state.feed.length ? state.feed.map(function (r) {
-          return '<article class="card-drv"><h2>' + esc(tonLabel(r.tonnage_kg)) + '</h2><p>' + esc(r.city) + '</p>' +
-            '<button type="button" class="btn btn-grad btn-xl" data-take="' + esc(r.id) + '">Беру</button></article>';
-        }).join('') : '<p class="empty">Пока заявок в вашем городе нет. Как появится — скажем голосом.</p>');
+        (state.notice ? '<p class="notice" id="drv-notice">' + esc(state.notice) + '</p>' : '') +
+        (state.feed.length ? state.feed.map(feedCard).join('') : '<p class="empty">Пока заявок в вашем городе нет. Как появится — скажем голосом.</p>');
+    } else if (state.screen === 'd-offer' && state.pendingOffer) {
+      h = '<h1>Ждём <span>ответа</span> клиента</h1>' +
+        '<p class="price-big">' + esc(priceFmt(state.pendingOffer.price_tenge)) + '</p>' +
+        '<p class="lead">Вы предложили свою цену. Скажем, когда клиент ответит.</p>' +
+        '<button type="button" class="btn btn-card" id="tofeed">К заявкам</button>';
     } else if (state.screen === 'd-taken' && state.taken) {
-      h = '<h1>Вы <span>взяли</span> заявку</h1><p class="lead">Позвоните клиенту</p>' +
-        '<article class="card-drv"><h2>' + esc(fmtPhone(state.taken.client_phone)) + '</h2><p>' + esc(tonLabel(state.taken.tonnage_kg)) + ' · ' + esc(state.taken.city) + '</p>' +
+      h = (state.takenKind === 'agree' ? '<h1>Клиент <span>согласился</span></h1>' : '<h1>Вы <span>взяли</span> заявку</h1>') +
+        '<p class="lead">Позвоните клиенту' +
+        (state.taken.agreed_price ? '. Цена ' + esc(priceFmt(state.taken.agreed_price)) : '') + '</p>' +
+        '<article class="card-drv"><h2>' + esc(fmtPhone(state.taken.client_phone)) + '</h2><p>' +
+        esc(tonLabel(state.taken.tonnage_kg)) + (state.taken.cargo ? ' · ' + esc(state.taken.cargo) : '') +
+        (state.taken.city ? ' · ' + esc(state.taken.city) : '') + '</p>' +
         '<div class="row-btns"><a class="btn btn-call" href="tel:+' + esc(state.taken.client_phone) + '">Позвонить</a>' +
         '<a class="btn btn-wa" target="_blank" rel="noopener" href="https://wa.me/' + esc(state.taken.client_phone) + '">WhatsApp</a></div></article>' +
         '<button type="button" class="btn btn-card" id="tofeed">К заявкам</button>';
@@ -444,9 +598,29 @@
     var next = $('gonext'); if (next) next.addEventListener('click', driverNext);
     var dreg = $('dreg'); if (dreg) dreg.addEventListener('click', function () { go('d-phone'); });
     var save = $('gosave'); if (save) save.addEventListener('click', saveDriver);
-    var tofeed = $('tofeed'); if (tofeed) tofeed.addEventListener('click', function () { go('d-feed'); loadFeed(); });
-    document.querySelectorAll('[data-take]').forEach(function (b) {
-      b.addEventListener('click', function () { takeReq(b.getAttribute('data-take')); });
+    var tofeed = $('tofeed'); if (tofeed) tofeed.addEventListener('click', function () { state.notice = ''; go('d-feed'); loadFeed(); });
+    document.querySelectorAll('[data-cargo]').forEach(function (b) {
+      b.addEventListener('click', function () { pickCargo(b.getAttribute('data-cargo')); });
+    });
+    var goc = $('gocargo'); if (goc) goc.addEventListener('click', confirmCargo);
+    var skc = $('skipcargo'); if (skc) skc.addEventListener('click', function () { unlockAudio(); state.cargo = ''; go('c-price'); });
+    document.querySelectorAll('[data-price]').forEach(function (b) {
+      b.addEventListener('click', function () { setClientPrice(+b.getAttribute('data-price'), true); });
+    });
+    var pneg = document.querySelector('[data-price-neg]');
+    if (pneg) pneg.addEventListener('click', function () { setClientPrice(null, true); });
+    var gop = $('goprice'); if (gop) gop.addEventListener('click', confirmPrice);
+    document.querySelectorAll('[data-take-at]').forEach(function (b) {
+      b.addEventListener('click', function () { takeReq(b.getAttribute('data-take-at'), +b.getAttribute('data-sum')); });
+    });
+    document.querySelectorAll('[data-counter]').forEach(function (b) {
+      b.addEventListener('click', function () { openCounter(b.getAttribute('data-counter')); });
+    });
+    document.querySelectorAll('[data-agree]').forEach(function (b) {
+      b.addEventListener('click', function () { decideOffer(b.getAttribute('data-agree'), true); });
+    });
+    document.querySelectorAll('[data-decline]').forEach(function (b) {
+      b.addEventListener('click', function () { decideOffer(b.getAttribute('data-decline'), false); });
     });
     var ph = $('phone');
     if (ph) ph.addEventListener('input', function () {
@@ -462,6 +636,49 @@
     unlockAudio();
     state.tons = kg;
     if (state.role === 'driver') { go('d-consent'); return; }
+    go('c-cargo');
+  }
+  function pickCargo(id) {
+    unlockAudio();
+    var c = CARGO.filter(function (x) { return x.id === id; })[0];
+    if (!c) return;
+    if (c.id === 'другое') {
+      state.cargo = ($('cargo-txt') && $('cargo-txt').value.trim()) || '';
+      var t = $('cargo-txt'); if (t) t.focus();
+      if (state.cargo) go('c-price');
+      else toast('Напишите или скажите, что везти');
+      return;
+    }
+    state.cargo = c.say;
+    go('c-price');
+  }
+  function confirmCargo() {
+    unlockAudio();
+    var t = $('cargo-txt');
+    var v = t ? t.value.trim() : (state.cargo || '');
+    state.cargo = v.slice(0, 120);
+    go('c-price');
+  }
+  function setClientPrice(n, advance) {
+    unlockAudio();
+    state.price = n;
+    if (advance) afterPrice();
+    else render();
+  }
+  function confirmPrice() {
+    unlockAudio();
+    var inp = $('price');
+    var raw = inp ? inp.value.replace(/\s/g, '') : '';
+    if (raw) {
+      var n = parseInt(raw, 10);
+      if (!n || n < 500 || n > 99999999) { state.err = 'Укажите цену от 500 ₸ или выберите договорную'; render(); return; }
+      state.price = n;
+    } else if (state.price === undefined) {
+      state.err = 'Укажите цену или нажмите «Цена договорная»'; render(); return;
+    }
+    afterPrice();
+  }
+  function afterPrice() {
     if (normPhone(state.phone)) sendRequest();
     else go('c-phone');
   }
@@ -497,8 +714,11 @@
     state.phone = ph; ls('vg-client-phone', ph);
     if (!getCity()) { openCitySheet(); state.err = 'Сначала выберите город в шапке'; render(); return; }
     if (!state.tons) { go('c-tons'); return; }
-    rpc('vg_create_request', { p_dev: devToken(), p_phone: ph, p_tonnage: state.tons, p_city: getCity() }).then(function (r) {
-      state.req = r; state.tick = Date.now(); state.left = WAIT;
+    rpc('vg_create_request', {
+      p_dev: devToken(), p_phone: ph, p_tonnage: state.tons, p_city: getCity(),
+      p_cargo: state.cargo || '', p_price: state.price == null ? null : state.price
+    }).then(function (r) {
+      state.req = r; state.tick = Date.now(); state.left = WAIT; state.waitExpired = false; state.offers = [];
       go('c-wait'); startWait();
     }).catch(function (e) { state.err = e.message; render(); });
   }
@@ -513,26 +733,51 @@
   function startWait() {
     clearInterval(tickTimer); clearInterval(pollTimer);
     tickTimer = setInterval(function () {
-      if (state.screen !== 'c-wait') { clearInterval(tickTimer); return; }
+      if (['c-wait', 'c-offer', 'c-list'].indexOf(state.screen) < 0) { clearInterval(tickTimer); return; }
       drawClock();
-      if (state.left <= 0) { clearInterval(tickTimer); clearInterval(pollTimer); openList(); }
+      if (state.left <= 0 && !state.waitExpired) openList();
     }, 250);
     pollTimer = setInterval(pollRequest, 3000);
     pollRequest();
   }
+  function showMatch(r) {
+    clearInterval(tickTimer); clearInterval(pollTimer);
+    state.match = r.driver;
+    if (r.agreed_price && state.req) state.req.agreed_price = r.agreed_price;
+    go('c-match'); chime();
+  }
   function pollRequest() {
     if (!state.req || !state.req.id) return;
+    if (['c-wait', 'c-offer', 'c-list'].indexOf(state.screen) < 0) return;
     rpc('vg_request_get', { p_dev: devToken(), p_id: state.req.id }).then(function (r) {
-      if (r && r.status === 'taken' && r.driver) {
-        clearInterval(tickTimer); clearInterval(pollTimer);
-        state.match = r.driver; go('c-match'); chime();
-      }
+      if (!r) return;
+      if (r.status === 'taken' && r.driver) { showMatch(r); return; }
+      var offers = r.offers || [];
+      var was = state.offers.map(function (o) { return o.id; }).join(',');
+      state.offers = offers;
+      if (offers.length && state.screen === 'c-wait') { go('c-offer'); chime(); return; }
+      if (offers.length && state.screen === 'c-offer' && offers.map(function (o) { return o.id; }).join(',') !== was) render();
+      if (state.screen === 'c-list' && offers.map(function (o) { return o.id; }).join(',') !== was) render();
     }).catch(function () {});
   }
   function openList() {
+    state.waitExpired = true;
     rpc('vg_list_drivers', { p_city: getCity(), p_tonnage: state.tons }).then(function (a) {
-      state.list = a || []; go('c-list');
-    }).catch(function (e) { state.err = e.message; state.list = []; go('c-list', false); });
+      state.list = a || [];
+      if (state.screen === 'c-match') return;
+      go('c-list');
+    }).catch(function (e) { state.err = e.message; state.list = []; if (state.screen !== 'c-match') go('c-list', false); });
+  }
+  function decideOffer(id, accept) {
+    unlockAudio();
+    if (!state.req) return;
+    rpc('vg_offer_decide', { p_dev: devToken(), p_request_id: state.req.id, p_response_id: id, p_accept: !!accept }).then(function (r) {
+      if (accept && r && r.status === 'taken' && r.driver) { showMatch(r); return; }
+      state.offers = (state.offers || []).filter(function (o) { return o.id !== id; });
+      if (state.offers.length) { render(); speak(currentPrompt()); }
+      else if (state.waitExpired) openList();
+      else go('c-wait', false);
+    }).catch(function (e) { state.err = e.message; render(); });
   }
 
   function driverNext() {
@@ -574,26 +819,68 @@
   }
 
   function loadFeed() {
-    rpc('vg_driver_feed', { p_key: driverKey() }).then(function (a) {
-      a = a || [];
+    rpc('vg_driver_feed', { p_key: driverKey() }).then(function (res) {
+      var a = (res && res.feed) || (Array.isArray(res) ? res : []) || [];
+      var dec = (res && res.decisions) || [];
+      var already = state.feedGot;
+      dec.forEach(function (d) {
+        var k = d.id + ':' + d.status;
+        if (state.seenDecisions[k]) return;
+        state.seenDecisions[k] = 1;
+        if (!already) return;
+        if (d.status === 'accepted') {
+          if (state.taken && state.taken.id === d.request_id) return;
+          state.taken = {
+            id: d.request_id, client_phone: d.client_phone, tonnage_kg: d.tonnage_kg,
+            city: d.city, cargo: d.cargo, agreed_price: d.price_tenge
+          };
+          state.takenKind = 'agree';
+          if (state.screen === 'd-feed' || state.screen === 'd-offer') { go('d-taken'); chime(); }
+        } else if (d.status === 'declined') {
+          state.notice = 'Клиент отказался';
+          if (state.pendingOffer && (state.pendingOffer.response_id === d.id || state.pendingOffer.id === d.request_id)) state.pendingOffer = null;
+          if (state.screen === 'd-offer') { go('d-feed', false); chime(); speak('Клиент отказался'); }
+          else if (state.screen === 'd-feed') { render(); chime(); speak('Клиент отказался'); }
+        }
+      });
       var newOnes = a.filter(function (r) { return !state.seenIds[r.id]; });
       a.forEach(function (r) { state.seenIds[r.id] = 1; });
-      var first = !state.feed.length && newOnes.length && state.screen === 'd-feed';
-      /* «новая» — если уже смотрели ленту и появилась ещё одна */
-      var notify = state.screen === 'd-feed' && newOnes.length && state.feedGot;
+      var notify = already && newOnes.length && (state.screen === 'd-feed' || state.screen === 'd-offer');
       state.feed = a; state.feedGot = true;
       if (state.screen === 'd-feed') render();
-      if (notify) {
-        var r = newOnes[0];
-        chime();
-        speak('Новая заявка, ' + tonSay(r.tonnage_kg));
-      }
+      if (notify) { chime(); speak(reqSay(newOnes[0])); }
     }).catch(function () {});
   }
-  function takeReq(id) {
-    rpc('vg_take', { p_key: driverKey(), p_id: id }).then(function (r) {
-      state.taken = r; go('d-taken'); chime();
+  function takeReq(id, price) {
+    unlockAudio();
+    var args = { p_key: driverKey(), p_id: id, p_price: price == null ? null : +price };
+    rpc('vg_take', args).then(function (r) {
+      if (r && (r.status === 'taken' || r.offer_status === 'accepted')) {
+        state.taken = r; state.takenKind = 'accept';
+        if (r.id) state.seenDecisions[(r.response_id || r.id) + ':accepted'] = 1;
+        go('d-taken'); chime();
+        return;
+      }
+      state.pendingOffer = r;
+      go('d-offer');
     }).catch(function (e) { state.err = e.message; loadFeed(); render(); });
+  }
+  function openCounter(id) {
+    unlockAudio();
+    var box = sheet('Своя цена',
+      '<label class="fld"><span>Ваша цена, ₸</span><input class="inp" id="ctrp" inputmode="numeric" pattern="[0-9]*" placeholder="12 000"></label>' +
+      '<div class="chips">' + PRICE_CHIPS.concat([12000]).filter(function (n, i, a) { return a.indexOf(n) === i; }).map(function (n) {
+        return '<button type="button" class="qchip" data-cchip="' + n + '">' + priceFmt(n) + '</button>';
+      }).join('') + '</div>' +
+      '<button type="button" class="btn btn-grad btn-xl" id="ctrok">Предложить</button>');
+    box.querySelectorAll('[data-cchip]').forEach(function (b) {
+      b.addEventListener('click', function () { box.querySelector('#ctrp').value = b.getAttribute('data-cchip'); });
+    });
+    box.querySelector('#ctrok').addEventListener('click', function () {
+      var n = parseInt((box.querySelector('#ctrp').value || '').replace(/\s/g, ''), 10);
+      if (!n || n < 500) { toast('Укажите цену от 500 ₸'); return; }
+      box.close(); takeReq(id, n);
+    });
   }
 
   function onVoice(text) {
@@ -603,6 +890,28 @@
     if (/ищу|перевозк/.test(text.toLowerCase()) && state.role !== 'client' && state.screen !== 'role') { setRole('client', true); return; }
     var kg = parseTons(text);
     if (kg && (state.screen === 'c-tons' || state.screen === 'd-tons')) { pickTons(kg); return; }
+    if (state.screen === 'c-cargo') {
+      if (/пропуст|пропустить|неважно|без разницы/.test(text.toLowerCase())) { state.cargo = ''; go('c-price'); return; }
+      var cg = parseCargo(text);
+      if (cg && cg.id !== 'другое') { state.cargo = cg.say; go('c-price'); return; }
+      state.cargo = String(text || '').trim().slice(0, 120);
+      var inpC = $('cargo-txt'); if (inpC) inpC.value = state.cargo;
+      go('c-price'); return;
+    }
+    if (state.screen === 'c-price' || (state.screen === 'd-feed' && document.getElementById('ctrp'))) {
+      var pr = parsePrice(text);
+      if (pr && pr.negotiable && state.screen === 'c-price') { setClientPrice(null, true); return; }
+      if (pr && pr.n) {
+        if (state.screen === 'c-price') { setClientPrice(pr.n, true); return; }
+        var ctr = $('ctrp'); if (ctr) ctr.value = String(pr.n);
+        return;
+      }
+    }
+    if (state.screen === 'c-offer') {
+      var low = text.toLowerCase().replace(/ё/g, 'е');
+      if (/соглас|принима|да,?\s*хорошо|беру/.test(low) && state.offers[0]) { decideOffer(state.offers[0].id, true); return; }
+      if (/отказ|не соглас|нет/.test(low) && state.offers[0]) { decideOffer(state.offers[0].id, false); return; }
+    }
     if (state.screen === 'c-phone' || state.screen === 'd-phone') {
       var p = parsePhoneSpeech(text);
       if (p) { state.phone = p; if (state.screen === 'c-phone') sendRequest(); else { render(); go('d-photo'); } return; }
@@ -614,8 +923,14 @@
     if (state.screen === 'd-consent' && /соглас|да|подтверд|готово/.test(text.toLowerCase())) {
       var c = $('cons'); if (c) c.checked = true; saveDriver(); return;
     }
+    if (state.screen === 'd-feed' && /свою цен|своя цена|другую цен/.test(text.toLowerCase()) && state.feed[0]) {
+      openCounter(state.feed[0].id); return;
+    }
     if (state.screen === 'd-feed' && /беру|взял|возьм|отклик/.test(text.toLowerCase()) && state.feed[0]) {
-      takeReq(state.feed[0].id); return;
+      var f0 = state.feed[0];
+      if (f0.price_tenge != null) takeReq(f0.id, f0.price_tenge);
+      else openCounter(f0.id);
+      return;
     }
     if (state.screen === 'd-start' && /регистр|начать|дальше/.test(text.toLowerCase())) { go('d-phone'); return; }
     toast('Не расслышал. Нажмите кнопку или повторите.');
