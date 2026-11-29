@@ -36,7 +36,7 @@
   var VG_KEEP = {
     'vg-key': 1, 'vg-dev': 1, 'vg-role': 1, 'vg-city': 1, 'vg-city-prompted': 1,
     'vg-muted': 1, 'vg-installed': 1, 'vg-push-asked': 1, 'vg-client-phone': 1, 'vg-state-v1': 1,
-    'vg-feed-seen': 1, 'vg-alerts-hide': 1, 'vg-tg-link': 1, 'vg-tgc-link': 1
+    'vg-feed-seen': 1, 'vg-alerts-hide': 1, 'vg-tts-hint': 1, 'vg-brave-hint': 1, 'vg-tg-link': 1, 'vg-tgc-link': 1
   };
   function wipeJobLocal() {
     ls('vg-active-req', null);
@@ -243,7 +243,7 @@
     });
   }
 
-  var APP_VER = 'v29';
+  var APP_VER = 'v30';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -254,14 +254,34 @@
   })();
   /* ---------- голос ---------- */
   var muted = !!ls('vg-muted'), unlocked = false, voice = null, rec = null, listenOn = false;
+  /* Лучший русский голос: ru-RU, затем Google/локальный, мужской по имени (но не female).
+     Firefox игнорирует lang — без явного русского voice читает чужим голосом, поэтому voice ставим всегда. */
+  var voicesAll = [];
   function pickVoice() {
     if (!window.speechSynthesis) return;
-    var all = speechSynthesis.getVoices() || [];
-    var ru = all.filter(function (v) { return /^ru/i.test(v.lang); });
-    var male = ru.filter(function (v) { return /male|муж|pavel|dmitri|yuri|yury|andrei|andrey|filipp|vital|ruslan|georg/i.test(v.name); });
-    voice = male[0] || ru[0] || all[0] || null;
+    var all = []; try { all = speechSynthesis.getVoices() || []; } catch (e) {}
+    if (all.length) voicesAll = all;
+    var ru = voicesAll.filter(function (v) { return /^ru([-_]|$)/i.test(v.lang || ''); });
+    function score(v) {
+      var n = String(v.name || ''), sc = 0;
+      if (/^ru[-_]ru$/i.test(v.lang || '')) sc += 8;
+      if (/google/i.test(n)) sc += 4;
+      if (v.localService) sc += 2;
+      if (/(^|[^e])male|муж|pavel|dmitri|yuri|yury|andrei|andrey|filipp|vital|ruslan|georg/i.test(n) && !/female|жен/i.test(n)) sc += 1;
+      return sc;
+    }
+    ru.sort(function (a, b) { return score(b) - score(a); });
+    voice = ru[0] || null;
   }
-  if (window.speechSynthesis) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+  /* true — голоса известны и русского среди них нет */
+  function noRuVoice() {
+    if (!voicesAll.length) pickVoice();
+    return voicesAll.length > 0 && !voice;
+  }
+  if (window.speechSynthesis) {
+    pickVoice();
+    try { speechSynthesis.addEventListener('voiceschanged', pickVoice); } catch (e) { speechSynthesis.onvoiceschanged = pickVoice; }
+  }
   function unlockAudio() {
     if (unlocked) return;
     unlocked = true;
@@ -303,7 +323,7 @@
   }
   function ruVoice() {
     if (!voice) pickVoice();
-    return voice && /^ru/i.test(voice.lang || '') ? voice : null;
+    return voice;
   }
   /* Голос. По нажатию пользователя (жест) — cancel() и speak() синхронно, без таймеров и очередей:
      Chrome на Android разрешает речь надёжно только прямо в обработчике касания.
@@ -314,6 +334,14 @@
     if (!tabOpen()) return false;
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return false;
     var gesture = inGesture();
+    /* Голоса известны, а русского нет — чужим голосом не читаем, подсказываем открыть в Chrome */
+    if (noRuVoice()) { ttsHint('нет русского голоса'); return false; }
+    /* Пока открыт микрофон, Android глушит голос: по касанию — закрываем микрофон и говорим,
+       фоновые фразы — после закрытия микрофона */
+    if (recState && recState !== 'idle') {
+      if (gesture || opts.prio) hardStopRec();
+      else { recDeferred = { text: text, force: force }; return false; }
+    }
     if (prioOn && !opts.prio) {
       if (state.screen !== 'c-confirm') endPrio(null, true);
       else if (!gesture) { deferredSay.push({ text: text, force: force }); if (deferredSay.length > 3) deferredSay.shift(); return false; }
@@ -324,7 +352,8 @@
     var busy = false;
     try { busy = speechSynthesis.speaking || speechSynthesis.pending; } catch (e) {}
     try { if (busy) speechSynthesis.cancel(); } catch (e) {}
-    var chunks = speechChunks(text), started = false;
+    /* Android: одна фраза целиком — ровно как у работающих оповещений водителя. На ПК режем на части. */
+    var chunks = IS_ANDROID ? [String(text)] : speechChunks(text), started = false;
     function say(retry) {
       if (gen !== spGen) return; /* уже сказали что-то новее — старую фразу не произносим */
       var v = ruVoice();
@@ -332,21 +361,25 @@
       chunks.forEach(function (t, i) {
         var u = new SpeechSynthesisUtterance(t);
         u.lang = 'ru-RU'; u.rate = 1.02; u.pitch = 0.9;
-        if (v) u.voice = v;
+        if (v) { try { u.voice = v; } catch (e) {} }
         u.onstart = function () { started = true; };
+        u.onerror = function (e) {
+          var er = e && e.error;
+          if (er === 'synthesis-failed' || er === 'language-unavailable' || er === 'voice-unavailable' || er === 'audio-hardware') {
+            if (IS_ANDROID) ttsHint(er === 'language-unavailable' ? 'нет русского голоса' : '');
+          }
+        };
         if (i === chunks.length - 1) u.onend = function () { if (opts.prio && gen === spGen) endPrio(gen); };
+        /* держим ссылку: иначе Chrome может собрать utterance сборщиком мусора и фраза оборвётся/не начнётся */
+        window.__vgUtt = (window.__vgUtt || []).concat([u]).slice(-12);
         try { speechSynthesis.speak(u); } catch (e) {}
       });
       window.__vgSpoke = (window.__vgSpoke || 0) + 1;
-      /* Chrome на Android иногда молча теряет фразу сразу после cancel() — один повтор */
-      if (!retry && opts.prio) setTimeout(function () {
-        if (gen !== spGen || started || !tabOpen()) return;
-        var sp = false; try { sp = speechSynthesis.speaking; } catch (e) {}
-        if (!sp) { try { speechSynthesis.cancel(); } catch (e) {} say(true); }
-      }, 900);
     }
-    /* Касание: строго синхронно. Фон: если что-то звучало, даём движку 120 мс после cancel(). */
-    if (gesture || !busy) say(false); else setTimeout(function () { say(false); }, 120);
+    /* Как у работающих оповещений водителя: если что-то звучало — cancel() и пауза 150 мс
+       (Chrome на Android теряет speak() сразу после cancel()); если тихо — говорим сразу.
+       Разрешение касания в Chrome действует ~5 с, так что пауза его не теряет. */
+    if (!busy) say(false); else setTimeout(function () { say(false); }, 150);
     return true;
   }
   /* Разрешение браузера на звук даёт любое касание экрана. После перезагрузки до касания голос
@@ -425,21 +458,232 @@
     return '';
   }
 
+  /* ---------- микрофон ----------
+     Одна короткая сессия распознавания на одно касание (continuous=false), без автоперезапуска.
+     На Android Chrome микрофон и синтез речи делят аудиофокус: пока распознавание открыто, голос
+     молчит, а если голос звучит при старте — распознавание зависает и onend не приходит.
+     Поэтому: перед стартом гасим голос; ответ обрабатываем только ПОСЛЕ закрытия сессии;
+     второе касание, тишина 8 с, ошибка или зависание — всегда закрывают сессию и гасят кнопку. */
+  var recState = 'idle', recTimers = [], recDeferred = null, recSession = 0;
+  function micUi(on) {
+    var m = $('mic'); if (!m) return;
+    m.classList.toggle('on', !!on);
+    m.setAttribute('aria-pressed', on ? 'true' : 'false');
+    m.setAttribute('aria-label', on ? 'Остановить микрофон' : 'Говорить');
+    var h = $('mic-hint');
+    if (h) h.textContent = on ? 'Слушаю… говорите. Нажмите ещё раз, чтобы остановить.' : 'Нажмите микрофон и скажите ответ — или нажмите кнопку на экране';
+  }
+  function recClear() { recTimers.forEach(clearTimeout); recTimers = []; }
+  function hardStopRec() {
+    recClear();
+    var r = rec; rec = null; recSession++;
+    if (r) {
+      r.onresult = r.onend = r.onerror = r.onstart = r.onspeechend = r.onnomatch = null;
+      try { r.abort(); } catch (e) {}
+    }
+    var was = recState !== 'idle';
+    recState = 'idle'; listenOn = false; micUi(false);
+    window.__vgRec = 'idle';
+    if (was && recDeferred) { var d = recDeferred; recDeferred = null; setTimeout(function () { speak(d.text, d.force); }, 300); }
+  }
+  function micDeniedHelp() {
+    sheet('Разрешите микрофон',
+      '<p class="lead">Браузер не дал доступ к микрофону.</p>' +
+      '<ol class="fine" style="text-align:left;line-height:1.5">' +
+      '<li>Нажмите на значок слева от адреса сайта (замок или ⓘ).</li>' +
+      '<li>«Разрешения» → «Микрофон» → «Разрешить».</li>' +
+      '<li>Если не помогло: Настройки Android → Приложения → Chrome → Разрешения → Микрофон → Разрешить.</li></ol>' +
+      '<p class="fine">Можно и без микрофона — просто нажимайте кнопки на экране.</p>');
+  }
+  function speakingNow() {
+    try { return !!(window.speechSynthesis && (speechSynthesis.speaking || speechSynthesis.pending)); } catch (e) { return false; }
+  }
   function startListen() {
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { toast('Голосовой ввод в этом браузере не поддерживается. Нажмите кнопку на экране.'); return; }
-    unlockAudio();
-    if (listenOn && rec) { try { rec.stop(); } catch (e) {} return; }
-    rec = new SR(); rec.lang = 'ru-RU'; rec.interimResults = false; rec.maxAlternatives = 3;
-    rec.onstart = function () { listenOn = true; $('mic').classList.add('on'); };
-    rec.onend = function () { listenOn = false; $('mic').classList.remove('on'); };
-    rec.onerror = function () { listenOn = false; $('mic').classList.remove('on'); };
-    rec.onresult = function (ev) {
-      var t = '';
-      try { t = ev.results[0][0].transcript || ''; } catch (e) {}
-      if (t) onVoice(t);
+    unlocked = true; speechPrimed = true;
+    if (IS_BRAVE && recState === 'idle') { hardStopRec(); srBroken('brave'); openInChromeSheet('brave'); return; }
+    /* второе касание — стоп; UI гасим сразу, не дожидаясь onend (на Android он может не прийти) */
+    if (recState !== 'idle') { hardStopRec(); return; }
+    var wait = 0;
+    if (speakingNow()) { try { speechSynthesis.cancel(); } catch (e) {} spGen++; endPrio(null, true); wait = 350; }
+    recState = 'starting'; listenOn = true; micUi(true); window.__vgRec = 'starting';
+    var my = ++recSession, got = '', interim = '';
+    var begin = function () {
+      if (my !== recSession) return;
+      var r = new SR(); rec = r;
+      r.lang = 'ru-RU'; r.continuous = false; r.interimResults = true; r.maxAlternatives = 3;
+      r.onstart = function () { if (my === recSession) { recState = 'listening'; window.__vgRec = 'listening'; } };
+      r.onresult = function (ev) {
+        if (my !== recSession) return;
+        for (var i = ev.resultIndex || 0; i < ev.results.length; i++) {
+          var res = ev.results[i];
+          var tx = ''; try { tx = res[0].transcript || ''; } catch (e) {}
+          if (res && res.isFinal !== false) got = tx || got; else if (tx) interim = tx;
+        }
+        if (got) { try { r.stop(); } catch (e) {} finish(); }
+      };
+      r.onspeechend = function () { try { r.stop(); } catch (e) {} };
+      r.onnomatch = function () { if (my === recSession) toast('Не расслышал. Нажмите микрофон и повторите.'); };
+      r.onerror = function (e) {
+        if (my !== recSession) return;
+        var er = e && e.error;
+        if (IS_BRAVE || (er === 'service-not-allowed' && IS_ANDROID) || false) { hardStopRec(); srBroken('brave'); openInChromeSheet(IS_BRAVE ? 'brave' : 'other'); return; }
+        if (er === 'not-allowed' || er === 'service-not-allowed') { hardStopRec(); micDeniedHelp(); return; }
+        if (er === 'no-speech') toast('Не услышал. Нажмите микрофон и говорите сразу.');
+        else if (er === 'audio-capture') toast('Микрофон занят или недоступен. Нажмите кнопку на экране.');
+        else if (er === 'network') toast('Нет интернета для распознавания речи. Нажмите кнопку на экране.');
+        else if (er && er !== 'aborted') toast('Микрофон не сработал. Нажмите кнопку на экране.');
+        finish();
+      };
+      r.onend = function () { if (my === recSession) finish(); };
+      /* микрофон так и не включился за 4 с (Brave, Android WebView и т.п.) — закрываем и подсказываем */
+      recTimers.push(setTimeout(function () {
+        if (my === recSession && recState === 'starting') { hardStopRec(); toast('Микрофон не включился в этом браузере'); if (IS_ANDROID) srBroken('other'); }
+      }, 4000));
+      /* тишина 8 с — стоп; 12 с — закрываем принудительно */
+      recTimers.push(setTimeout(function () { if (my === recSession) { try { r.stop(); } catch (e) {} } }, 8000));
+      recTimers.push(setTimeout(function () { if (my === recSession) finish(); }, 12000));
+      try { r.start(); } catch (e) { hardStopRec(); toast('Не удалось включить микрофон'); }
     };
-    try { rec.start(); } catch (e) { toast('Не удалось включить микрофон'); }
+    var done = false;
+    function finish() {
+      if (done || my !== recSession) return;
+      done = true;
+      var t = got || interim;
+      hardStopRec();
+      /* ответ — только после закрытия микрофона, чтобы голос следующего шага не молчал */
+      if (t) setTimeout(function () { onVoice(t); }, 250);
+    }
+    if (wait) setTimeout(begin, wait); else begin();
+  }
+  /* Нет распознавания речи — прячем микрофон, остаются кнопки и клавиатура */
+  (function () {
+    if (window.SpeechRecognition || window.webkitSpeechRecognition) return;
+    var row = document.querySelector('.mic-row'); if (row) row.hidden = true;
+    var h = $('mic-hint'); if (h) h.textContent = 'Голосовой ввод в этом браузере недоступен — выбирайте кнопки и вводите с клавиатуры.';
+  })();
+  /* Brave: распознавание речи не работает (start() зависает/ошибка), голоса синтеза скрыты защитой
+     от отпечатков — голос молчит. Прячем микрофон и предлагаем открыть сайт в Chrome. */
+  var IS_BRAVE = !!(navigator.brave && typeof navigator.brave.isBrave === 'function');
+  function chromeIntentUrl() {
+    var u = location.href.replace(/#.*$/, '');
+    return 'intent://' + location.host + location.pathname + location.search +
+      '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(u) + ';end';
+  }
+  function copyLink() {
+    var u = location.href.replace(/#.*$/, '');
+    var ok = function () { toast('Ссылка скопирована — вставьте её в Chrome'); };
+    try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(u).then(ok, function () { window.prompt('Скопируйте ссылку:', u); }); return; } } catch (e) {}
+    window.prompt('Скопируйте ссылку:', u);
+  }
+  function openInChromeSheet(why) {
+    window.__vgBraveSheet = (window.__vgBraveSheet || 0) + 1;
+    var box = sheet(why === 'brave' ? 'В Brave голос и микрофон не работают' : 'Голосовой ввод здесь не работает',
+      '<p class="lead">' + (why === 'brave'
+        ? 'Браузер Brave блокирует распознавание речи и голос. Откройте ВЕЗУ в Chrome — там всё работает.'
+        : 'Этот браузер не даёт распознавать речь. Откройте ВЕЗУ в Chrome или вводите кнопками и клавиатурой.') + '</p>' +
+      (IS_ANDROID ? '<a class="btn btn-grad" id="open-chrome" href="' + esc(chromeIntentUrl()) + '">Открыть в Chrome</a>' : '') +
+      '<button type="button" class="btn btn-card" id="copy-link" style="margin-top:10px">📋 Скопировать ссылку</button>' +
+      '<p class="fine">Без голоса тоже можно: выбирайте кнопки и вводите с клавиатуры.</p>');
+    var el = (box && box.el) || document;
+    var c = el.querySelector('#copy-link'); if (c) c.addEventListener('click', copyLink);
+  }
+  function srBroken(why) {
+    var row = document.querySelector('.mic-row'); if (row) row.hidden = true;
+    var h = $('mic-hint');
+    if (h) {
+      h.innerHTML = (why === 'brave' ? 'В Brave голос и микрофон не работают. ' : 'Голосовой ввод в этом браузере не работает. ') +
+        '<button type="button" class="vgchk" id="open-chrome-hint">Открыть в Chrome</button>';
+      var b = $('open-chrome-hint'); if (b) b.addEventListener('click', function () { openInChromeSheet(why); });
+    }
+  }
+  function maybeBraveBanner() {
+    if (!IS_BRAVE) return;
+    srBroken('brave');
+    var last = +ls('vg-brave-hint') || 0;
+    if (Date.now() - last < 24 * 3600 * 1000) return;
+    ls('vg-brave-hint', Date.now());
+    setTimeout(function () { openInChromeSheet('brave'); }, 600);
+  }
+  if (IS_BRAVE) {
+    try { navigator.brave.isBrave().then(function (b) { if (b) maybeBraveBanner(); }, function () { maybeBraveBanner(); }); } catch (e) { maybeBraveBanner(); }
+  }
+
+  /* Подсказка, если на телефоне нет русского голоса или синтез не работает */
+  var ttsHintShown = false;
+  function ttsHint(why) {
+    if (ttsHintShown || muted || IS_BRAVE) return; /* в Brave уже есть своя подсказка «откройте в Chrome» */
+    if (typeof sheetLive !== 'undefined' && sheetLive) return; /* не поверх другого окна — покажем в следующий раз */
+    ttsHintShown = true;
+    var last = +ls('vg-tts-hint') || 0;
+    if (Date.now() - last < 24 * 3600 * 1000) return;
+    ls('vg-tts-hint', Date.now());
+    window.__vgTtsHint = why || 'tts';
+    var noRu = why === 'нет русского голоса';
+    var box = sheet(noRu ? 'Нет русского голоса' : 'Нет голоса на телефоне',
+      '<p class="lead">' + (noRu ? 'На этом телефоне нет русского голоса в браузере — откройте в Chrome.' : 'Телефон не смог прочитать текст вслух.') + '</p>' +
+      (IS_ANDROID && !/Chrome\//.test(UA) || IS_BRAVE || noRu ? (IS_ANDROID ? '<a class="btn btn-grad" id="tts-chrome" href="' + esc(chromeIntentUrl()) + '">Открыть в Chrome</a>' : '') +
+        '<button type="button" class="btn btn-card" id="tts-copy" style="margin-top:10px">📋 Скопировать ссылку</button>' : '') +
+      '<p class="fine" style="margin-top:10px">Если и в Chrome молчит:</p>' +
+      '<ol class="fine" style="text-align:left;line-height:1.5">' +
+      '<li>Настройки Android → Специальные возможности (или Система → Язык и ввод) → «Синтез речи».</li>' +
+      '<li>Движок: «Синтезатор речи Google».</li>' +
+      '<li>⚙️ → «Установка голосовых данных» → Русский → скачать.</li>' +
+      '<li>Проверьте громкость мультимедиа.</li></ol>');
+    var el = (box && box.el) || document;
+    var c = el.querySelector('#tts-copy'); if (c) c.addEventListener('click', copyLink);
+  }
+  function checkRuVoices() {
+    if (!window.speechSynthesis || muted) return;
+    pickVoice();
+    if (noRuVoice()) ttsHint('нет русского голоса');
+  }
+  setTimeout(checkRuVoices, 2500);
+
+  /* «Проверить голос»: говорит «Проверка голоса» прямо в касании и показывает, что ответил телефон */
+  function voiceCheck() {
+    var SS = window.speechSynthesis;
+    var all = []; try { all = SS ? SS.getVoices() || [] : []; } catch (e) {}
+    var ru = all.filter(function (v) { return /^ru/i.test(v.lang || ''); });
+    var ev = { start: false, end: false, error: '' };
+    if (recState && recState !== 'idle') hardStopRec();
+    if (SS && window.SpeechSynthesisUtterance) {
+      var busyC = false; try { busyC = SS.speaking || SS.pending; if (busyC) SS.cancel(); } catch (e) {}
+      spGen++;
+      var u = new SpeechSynthesisUtterance('Проверка голоса. Если вы это слышите, голос работает.');
+      u.lang = 'ru-RU'; u.rate = 1; var vv = ruVoice(); if (vv) { try { u.voice = vv; } catch (e) {} }
+      u.onstart = function () { ev.start = true; draw(); };
+      u.onend = function () { ev.end = true; draw(); };
+      u.onerror = function (e) { ev.error = (e && e.error) || 'error'; draw(); };
+      window.__vgUtt = (window.__vgUtt || []).concat([u]).slice(-12);
+      var go1 = function () { try { SS.speak(u); } catch (e) { ev.error = 'speak: ' + e.message; draw(); } };
+      if (busyC) setTimeout(go1, 150); else go1();
+    }
+    var box = sheet('Проверка голоса', '<div id="vchk" class="fine" style="text-align:left;line-height:1.6"></div>');
+    var waited = false;
+    setTimeout(function () { waited = true; draw(); }, 2000);
+    function yn(b) { return b ? '✅ да' : '❌ нет'; }
+    function draw() {
+      var el = box && box.el ? box.el.querySelector('#vchk') : document.getElementById('vchk');
+      if (!el) return;
+      var bad = !SS || ev.error || (waited && !ev.start);
+      el.innerHTML =
+        '<b>Версия:</b> ' + esc(APP_VER) + '<br>' +
+        '<b>Браузер:</b> ' + (IS_BRAVE ? 'Brave ⚠️ — голос и микрофон в нём не работают, откройте в Chrome' : (/Chrome\//.test(UA) ? 'Chrome' : 'другой')) + '<br>' +
+        '<b>Синтез речи в браузере:</b> ' + yn(!!SS) + '<br>' +
+        '<b>Голосов:</b> ' + all.length + ', <b>русских:</b> ' + ru.length + (voice ? ' — выбран: ' + esc(voice.name) + ' [' + esc(voice.lang) + ']' : '') + '<br>' +
+        '<b>Звук в приложении:</b> ' + (muted ? '🔇 выключен (нажмите 🔇 вверху справа)' : '🔊 включён') + '<br>' +
+        '<b>Микрофон:</b> ' + (recState && recState !== 'idle' ? 'был включён — выключен' : 'выключен') + '<br>' +
+        '<b>Начал говорить:</b> ' + (ev.start ? '✅ да' : (waited ? '❌ нет' : '…')) +
+        ' · <b>закончил:</b> ' + (ev.end ? '✅' : '—') +
+        (ev.error ? '<br><b>Ошибка:</b> ' + esc(ev.error) : '') +
+        (bad ? '<p class="lead" style="margin-top:10px">Телефон не произносит текст. Откройте Настройки Android → Специальные возможности (или Система → Язык и ввод) → «Синтез речи». ' +
+          'Выберите «Синтезатор речи Google», нажмите ⚙️ → «Установка голосовых данных» → Русский → скачать. Проверьте громкость мультимедиа.</p>' : '') +
+        (IS_BRAVE ? '<a class="btn btn-grad" href="' + esc(chromeIntentUrl()) + '" style="margin-top:8px">Открыть в Chrome</a>' : '') +
+        '<p class="fine">Сделайте скриншот этого окна и отправьте нам.</p>';
+    }
+    draw();
   }
 
   /* ---------- город ---------- */
@@ -1138,6 +1382,7 @@
         (routeEst() ? '<div class="rt-estbox" id="rt-estbox"><p>По маршруту <b>' + esc(VGRoute.fmtKm(state.route.km)) + '</b> — примерно <b>' + esc(priceFmt(routeEst())) + '</b></p>' +
           (state.price !== routeEst() ? '<button type="button" class="btn btn-card" id="rt-useest">Поставить ' + esc(priceFmt(routeEst())) + '</button>' : '<p class="fine">Ваша цена совпадает с примерной</p>') + '</div>' : '') +
         '<button type="button" class="btn btn-say" id="sayreq" aria-label="Прослушать заявку голосом">🔊 Прослушать заявку</button>' +
+        '<p style="text-align:center;margin:-4px 0 12px"><button type="button" class="vgchk" data-vgchk>🔈 Проверить голос</button></p>' +
         '<button type="button" class="btn btn-grad btn-xl" id="goconfirm">✅ Всё верно, отправить</button>' +
         '<button type="button" class="btn btn-glass" id="fixreq">✏️ Исправить</button>' +
         clientAlertsBlock();
@@ -1259,6 +1504,7 @@
     });
     var send = $('gosend'); if (send) send.addEventListener('click', goConfirm);
     var conf = $('goconfirm'); if (conf) conf.addEventListener('click', sendRequest);
+    document.querySelectorAll('[data-vgchk]').forEach(function (b) { b.addEventListener('click', function () { unlocked = true; speechPrimed = true; voiceCheck(); }); });
     var sayr = $('sayreq'); if (sayr) sayr.addEventListener('click', function () {
       /* строго синхронно в обработчике касания — иначе Android Chrome не даст говорить */
       unlocked = true; speechPrimed = true;
@@ -2540,7 +2786,8 @@
   if (muted) { $('mutebtn').textContent = '🔇'; $('mutebtn').setAttribute('aria-pressed', 'true'); }
   $('sw-drv').addEventListener('click', function () { unlockAudio(); setRole('driver', true); });
   $('sw-cli').addEventListener('click', function () { unlockAudio(); setRole('client', true); });
-  $('mic').addEventListener('click', function () { unlockAudio(); startListen(); });
+  $('mic').addEventListener('click', function () { startListen(); });
+  if ($('vgchk')) $('vgchk').addEventListener('click', function () { unlocked = true; speechPrimed = true; voiceCheck(); });
   $('installbtn').addEventListener('click', doInstall);
   $('sharebtn').addEventListener('click', openShare);
 
@@ -2553,7 +2800,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v29', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v30', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();

@@ -226,3 +226,5 @@ h1 span{background:linear-gradient(90deg,var(--acc1),var(--acc2));-webkit-backgr
   position:relative;z-index:2;box-shadow:0 4px 14px rgba(124,107,255,.35);touch-action:manipulation}
 .btn-say:active{transform:scale(.98);background:#30357f}
 .vgver{display:block;text-align:center;color:var(--mut);font-size:12px;opacity:.7;margin-top:6px}
+.vgchk{display:inline-block;margin:8px auto 0;background:transparent;border:1px solid var(--line);color:var(--mut);
+  border-radius:12px;padding:6px 12px;font-size:13px;cursor:pointer}
