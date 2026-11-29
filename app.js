@@ -214,7 +214,7 @@
     });
   }
 
-  var APP_VER = 'v25';
+  var APP_VER = 'v26';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -310,8 +310,8 @@
       });
       window.__vgSpoke = (window.__vgSpoke || 0) + 1;
       /* Chrome на Android иногда молча теряет фразу сразу после cancel() — один повтор */
-      if (!retry) setTimeout(function () {
-        if (gen !== spGen || started) return;
+      if (!retry && opts.prio) setTimeout(function () {
+        if (gen !== spGen || started || !tabOpen()) return;
         var sp = false; try { sp = speechSynthesis.speaking; } catch (e) {}
         if (!sp) { try { speechSynthesis.cancel(); } catch (e) {} say(true); }
       }, 900);
@@ -2453,7 +2453,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v25', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v26', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();

@@ -23,7 +23,7 @@ STAMP = datetime.now(TZ).strftime("%Y%m%d-%H%M")
 OUT = os.environ.get("VG_SHOTS", "/workspace/vezu-golos/tests/screenshots/live")
 os.makedirs(OUT, exist_ok=True)
 assert E.CITY == "Тестополь-ВЕЗУ"
-WANT_VER = os.environ.get("VG_VER", "v25")
+WANT_VER = os.environ.get("VG_VER", "v26")
 UA = ("Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/131.0.0.0 Mobile Safari/537.36")
 SHOTS = []
