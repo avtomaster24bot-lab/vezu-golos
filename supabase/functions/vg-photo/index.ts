@@ -1,0 +1,56 @@
+// ВЕЗУ Голос: загрузка фото машины в bucket vg_photos.
+// Клиент не в Auth — пишет через эту функцию (проверка ключа водителя, запись service_role).
+// POST { key, image: "data:image/jpeg;base64,..." } → { photo: "<id>/car.jpg" }
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const ALLOWED = (Deno.env.get("VZ_ALLOWED_ORIGINS") ?? "https://avtomaster24bot-lab.github.io").split(",").map((s) => s.trim());
+const MAX = 400 * 1024;
+
+function cors(origin: string | null): Record<string, string> {
+  const ok = !!(origin && (ALLOWED.includes(origin) || origin.startsWith("https://avtomaster24bot-lab.github.io") || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)));
+  return {
+    "Access-Control-Allow-Origin": ok ? origin! : ALLOWED[0],
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+    Vary: "Origin",
+  };
+}
+const json = (b: unknown, status: number, h: Record<string, string>) =>
+  new Response(JSON.stringify(b), { status, headers: { ...h, "Content-Type": "application/json" } });
+
+async function sha256hex(s: string) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function b64bytes(b64: string) {
+  const bin = atob(b64);
+  const a = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+  return a;
+}
+
+Deno.serve(async (req) => {
+  const h = cors(req.headers.get("origin"));
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: h });
+  if (req.method !== "POST") return json({ error: "method" }, 405, h);
+  let body: { key?: string; image?: string };
+  try { body = await req.json(); } catch { return json({ error: "bad_json" }, 400, h); }
+  const key = String(body.key ?? "");
+  if (!/^[A-Za-z0-9_-]{32,64}$/.test(key)) return json({ error: "bad_key" }, 400, h);
+  const m = String(body.image ?? "").match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/]+=*)$/i);
+  if (!m) return json({ error: "bad_image" }, 400, h);
+  const bytes = b64bytes(m[2]);
+  if (bytes.length < 800 || bytes.length > MAX) return json({ error: "bad_size" }, 400, h);
+
+  const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+  const { data: drv, error } = await db.from("vg_drivers").select("id").eq("key_hash", await sha256hex(key)).maybeSingle();
+  if (error) { console.error("select", error); return json({ error: "db" }, 500, h); }
+  if (!drv) return json({ error: "no_driver" }, 404, h);
+
+  const path = `${drv.id}/car.jpg`;
+  const { error: up } = await db.storage.from("vg_photos").upload(path, bytes, { contentType: "image/jpeg", upsert: true });
+  if (up) { console.error("upload", up); return json({ error: "upload" }, 500, h); }
+  const { error: upd } = await db.from("vg_drivers").update({ photo_path: path, updated_at: new Date().toISOString() }).eq("id", drv.id);
+  if (upd) { console.error("update", upd); return json({ error: "db" }, 500, h); }
+  return json({ photo: path }, 200, h);
+});

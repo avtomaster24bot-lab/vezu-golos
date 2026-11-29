@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ВЕЗУ Голос — найти грузовую машину</title>
+<meta name="description" content="Голосом или кнопкой: найти грузовую машину до 5 тонн или зарегистрироваться как водитель. Быстро, в вашем городе.">
+<meta name="theme-color" content="#06061a">
+<meta property="og:title" content="ВЕЗУ Голос — найти грузовую машину">
+<meta property="og:description" content="Голосом или кнопкой: тоннаж, заявка, звонок водителю.">
+<meta property="og:url" content="https://avtomaster24bot-lab.github.io/vezu-golos/">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://avtomaster24bot-lab.github.io/vezu-golos/icons/icon-512.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ВЕЗУ Голос">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="logo" href="./" aria-label="ВЕЗУ Голос">
+      <img src="icons/icon-192.png" width="40" height="40" alt="">
+      <span><b>ВЕЗУ Голос</b><small>найти машину</small></span>
+    </a>
+    <button type="button" class="city-chip" id="citybtn" aria-label="Город">Город</button>
+    <button type="button" class="icon-btn" id="mutebtn" aria-pressed="false" aria-label="Звук">🔊</button>
+  </div>
+  <div class="switch" role="tablist" aria-label="Роль">
+    <button type="button" id="sw-drv" aria-pressed="false">Водитель</button>
+    <button type="button" id="sw-cli" aria-pressed="false">Ищу перевозку</button>
+  </div>
+</header>
+
+<main id="app" aria-live="polite"></main>
+
+<section class="cta" id="cta">
+  <div class="mic-row">
+    <button type="button" class="mic" id="mic" aria-label="Говорить">🎤</button>
+  </div>
+  <p class="fine" id="mic-hint">Нажмите микрофон и скажите ответ — или нажмите кнопку на экране</p>
+  <button type="button" class="btn btn-grad btn-xl" id="installbtn">📲 Установить на телефон</button>
+  <button type="button" class="btn btn-card btn-xl" id="sharebtn" hidden>📤 Поделиться</button>
+  <p class="legal"><a href="https://avtomaster24bot-lab.github.io/vezu/">Полный сайт ВЕЗУ</a> · <a href="privacy.html">Конфиденциальность</a></p>
+</section>
+
+<script src="config.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
