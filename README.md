@@ -1,4 +1,4 @@
-# ВЕЗУ Голос
+# ВЕЗУ — груз
 
 Живой сайт: [https://avtomaster24bot-lab.github.io/vezu-golos/](https://avtomaster24bot-lab.github.io/vezu-golos/)
 

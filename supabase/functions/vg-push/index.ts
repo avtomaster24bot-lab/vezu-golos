@@ -1,4 +1,4 @@
-// ВЕЗУ Голос: Web Push + заявки в Telegram (@vezu_orders_bot). Приватный VAPID-ключ и токен бота только из Vault, в ответ не попадают.
+// ВЕЗУ — груз: Web Push + заявки в Telegram (@vezu_orders_bot). Приватный VAPID-ключ и токен бота только из Vault, в ответ не попадают.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
 
@@ -43,17 +43,17 @@ function copy(sub: Sub) {
 }
 
 const TITLES: Record<string, (p: Record<string, unknown>) => { title: string; body: string }> = {
-  new_request: () => ({ title: "ВЕЗУ Голос", body: "Новая заявка в вашем городе" }),
-  new_offer: (p) => ({ title: "ВЕЗУ Голос", body: p.price ? `Водитель откликнулся: ${p.price}. Откройте и выберите` : "Водитель откликнулся. Откройте и выберите" }),
-  taken: () => ({ title: "ВЕЗУ Голос", body: "Ваша заявка принята. Водитель едет" }),
-  agreed: () => ({ title: "ВЕЗУ Голос", body: "Клиент согласился" }),
-  declined: (p) => ({ title: "ВЕЗУ Голос", body: p.request_status === "taken" || p.request_status === "cancelled" ? "Заявку уже закрыли" : "Клиент отказался" }),
-  cancelled: (p) => ({ title: "ВЕЗУ Голос", body: p.by === "client" ? (p.reason ? `Клиент отменил: ${p.reason}` : "Клиент отменил заявку") : (p.reason ? `Заявку отменили: ${p.reason}` : "Заявку отменили") }),
-  delivered: () => ({ title: "ВЕЗУ Голос", body: "Водитель отметил доставку — подтвердите" }),
-  done: () => ({ title: "ВЕЗУ Голос", body: "Клиент подтвердил: заявка выполнена" }),
-  reopened: (p) => ({ title: "ВЕЗУ Голос", body: p.reason ? `Водитель отменил: ${p.reason}. Заявка снова открыта` : "Водитель отменил, заявка снова открыта" }),
-  mod_approved: () => ({ title: "ВЕЗУ Голос", body: "Ваш профиль одобрен. Можно брать заявки" }),
-  mod_rejected: (p) => ({ title: "ВЕЗУ Голос", body: p.reason ? `Нужно исправить профиль: ${p.reason}` : "Нужно исправить данные профиля" }),
+  new_request: () => ({ title: "ВЕЗУ — груз", body: "Новая заявка в вашем городе" }),
+  new_offer: (p) => ({ title: "ВЕЗУ — груз", body: p.price ? `Водитель откликнулся: ${p.price}. Откройте и выберите` : "Водитель откликнулся. Откройте и выберите" }),
+  taken: () => ({ title: "ВЕЗУ — груз", body: "Ваша заявка принята. Водитель едет" }),
+  agreed: () => ({ title: "ВЕЗУ — груз", body: "Клиент согласился" }),
+  declined: (p) => ({ title: "ВЕЗУ — груз", body: p.request_status === "taken" || p.request_status === "cancelled" ? "Заявку уже закрыли" : "Клиент отказался" }),
+  cancelled: (p) => ({ title: "ВЕЗУ — груз", body: p.by === "client" ? (p.reason ? `Клиент отменил: ${p.reason}` : "Клиент отменил заявку") : (p.reason ? `Заявку отменили: ${p.reason}` : "Заявку отменили") }),
+  delivered: () => ({ title: "ВЕЗУ — груз", body: "Водитель отметил доставку — подтвердите" }),
+  done: () => ({ title: "ВЕЗУ — груз", body: "Клиент подтвердил: заявка выполнена" }),
+  reopened: (p) => ({ title: "ВЕЗУ — груз", body: p.reason ? `Водитель отменил: ${p.reason}. Заявка снова открыта` : "Водитель отменил, заявка снова открыта" }),
+  mod_approved: () => ({ title: "ВЕЗУ — груз", body: "Ваш профиль одобрен. Можно брать заявки" }),
+  mod_rejected: (p) => ({ title: "ВЕЗУ — груз", body: p.reason ? `Нужно исправить профиль: ${p.reason}` : "Нужно исправить данные профиля" }),
 };
 
 function fmtPrice(n: unknown) {
@@ -79,7 +79,7 @@ function tonText(kg: unknown) {
   return n < 1000 ? `до ${n} кг` : `до ${String(n / 1000).replace(".", ",")} т`;
 }
 export function tgRequestText(r: Record<string, unknown>) {
-  const lines = ["🚚 <b>Новая заявка · ВЕЗУ Голос</b>"];
+  const lines = ["🚚 <b>Новая заявка · ВЕЗУ — груз</b>"];
   if (r.city) lines.push("🏙 " + escH(r.city));
   const t = tonText(r.tonnage_kg); if (t) lines.push("⚖️ " + t);
   if (r.cargo) lines.push("📦 " + escH(r.cargo));
@@ -144,7 +144,7 @@ export function tgClientText(t: Record<string, unknown>) {
     delivered: "📦 <b>Водитель отметил доставку — подтвердите</b>",
     reopened: "⚠️ <b>Водитель отменил. Заявка снова открыта</b>",
   };
-  const lines = [head[kind] || "ВЕЗУ Голос"];
+  const lines = [head[kind] || "ВЕЗУ — груз"];
   if (d) {
     const car = [d.plate ? "машина " + escH(d.plate) : "", tonText(d.tonnage_kg)].filter(Boolean).join(", ");
     if (car) lines.push("🚚 " + car);
@@ -242,7 +242,7 @@ Deno.serve(async (req) => {
       auth: String(body.auth || "dGVzdGF1dGg"),
     };
     const payload = {
-      title: String(body.title || "ВЕЗУ Голос"),
+      title: String(body.title || "ВЕЗУ — груз"),
       body: String(body.body || "Тестовое уведомление"),
       url: SITE,
       kind: "test",

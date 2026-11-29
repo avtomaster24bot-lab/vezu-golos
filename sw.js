@@ -1,5 +1,5 @@
 /* ВЕЗУ Голос: сеть в первую очередь, кэш — для офлайна start_url */
-var CACHE = 'vezu-golos-v27';
+var CACHE = 'vezu-golos-v28';
 var SHELL = ['./', 'index.html', 'privacy.html', 'style.css', 'app.js', 'config.js',
   'favicon.svg', 'manifest.webmanifest', 'vendor/qrcode.js', 'route.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-192.png', 'icons/maskable-512.png',
@@ -51,7 +51,7 @@ self.addEventListener('push', function (e) {
   try { data = e.data ? e.data.json() : {}; } catch (err) {
     try { data = { body: e.data && e.data.text() }; } catch (e2) {}
   }
-  var title = data.title || 'ВЕЗУ Голос';
+  var title = data.title || 'ВЕЗУ — груз';
   var body = data.body || 'Есть обновление по заявке';
   var url = data.url || './';
   e.waitUntil(self.registration.showNotification(title, {

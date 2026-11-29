@@ -174,7 +174,7 @@
       : '<p class="lead">Сначала подключите Telegram админа — заявки на проверку будут приходить в этот чат.</p>' +
         '<button type="button" class="btn btn-card btn-xl" id="tglink">Подключить Telegram</button>' +
         (state.bindUrl ? '<p class="lead"><a href="' + esc(state.bindUrl) + '" target="_blank" rel="noopener">Открыть ссылку подключения</a></p>' : '');
-    return '<div class="login-box"><h1>Админка <span>ВЕЗУ Голос</span></h1>' +
+    return '<div class="login-box"><h1>Админка <span>ВЕЗУ — груз</span></h1>' +
       (state.notice ? '<p class="notice">' + esc(state.notice) + '</p>' : '') +
       (state.err ? '<p class="err">' + esc(state.err) + '</p>' : '') +
       bind + linkBox +
@@ -194,7 +194,7 @@
     } else {
       body = state.requests.length ? state.requests.map(function (r) { return requestCardHtml(r, state.drivers); }).join('') : '<p class="admin-empty">Заявок за последние 7 дней нет.</p>';
     }
-    return '<h1>Админка <span>ВЕЗУ Голос</span></h1>' +
+    return '<h1>Админка <span>ВЕЗУ — груз</span></h1>' +
       (state.notice ? '<p class="notice admin-status" id="admin-notice">' + esc(state.notice) + '</p>' : '') +
       (state.err ? '<p class="err">' + esc(state.err) + '</p>' : '') +
       tabs + body +

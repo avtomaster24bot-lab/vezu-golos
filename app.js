@@ -214,7 +214,7 @@
     });
   }
 
-  var APP_VER = 'v26';
+  var APP_VER = 'v28';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -578,7 +578,7 @@
     if (sh) sh.hidden = !hideInst;
   }
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installEvt = e; showInstallUi(); });
-  window.addEventListener('appinstalled', function () { installEvt = null; installedFlag = true; ls('vg-installed', 1); showInstallUi(); toast('Готово! Иконка ВЕЗУ Голос на экране'); });
+  window.addEventListener('appinstalled', function () { installEvt = null; installedFlag = true; ls('vg-installed', 1); showInstallUi(); toast('Готово! Иконка ВЕЗУ — груз на экране'); });
   function chromeIntent() {
     var u = new URL(SITE, location.href);
     return 'intent://' + u.host + u.pathname + u.search + u.hash + '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(u.href) + ';end';
@@ -596,7 +596,7 @@
     } else {
       html = '<ol><li>В Chrome нажмите <b>⋮</b> вверху справа.</li><li>Выберите <b>«Установить приложение»</b>.</li><li>Подтвердите установку — без значка браузера.</li></ol>';
     }
-    sheet('Установить ВЕЗУ Голос', html);
+    sheet('Установить ВЕЗУ — груз', html);
   }
   function doInstall() {
     unlockAudio();
@@ -620,7 +620,7 @@
   }
   function openShare() {
     unlockAudio();
-    var url = SITE, text = 'ВЕЗУ Голос — найти грузовую машину голосом или кнопкой';
+    var url = SITE, text = 'ВЕЗУ — груз — найти грузовую машину голосом или кнопкой';
     var wa = 'https://wa.me/?text=' + encodeURIComponent(text + ' ' + url);
     var tg = 'https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent(text);
     var s = sheet('Поделиться',
@@ -2077,7 +2077,7 @@
     if (!list || !list.length || !('Notification' in window) || Notification.permission !== 'granted' || !navigator.serviceWorker) return;
     var r = list[0];
     navigator.serviceWorker.ready.then(function (reg) {
-      return reg.showNotification('ВЕЗУ Голос', {
+      return reg.showNotification('ВЕЗУ — груз', {
         body: 'Новая заявка: ' + reqLine(r) + ', ' + priceFmt(r.price_tenge),
         icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'vg-req-' + r.id, renotify: true,
         vibrate: [250, 120, 250], data: { url: SITE + '?req=' + r.id + '&role=driver', kind: 'new_request' }
@@ -2524,7 +2524,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v27', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v28', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
