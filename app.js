@@ -689,6 +689,7 @@
       var rate = (state.me.rating_n ? starsHtml(state.me.rating_avg, state.me.rating_n) : 'Пока нет оценок');
       var prev = state.photoUrl || (state.me.photo_path ? photoUrl(state.me.photo_path) : '');
       h = '<h1>Мой <span>профиль</span></h1>' +
+        (state.notice ? '<p class="notice" id="profsaved">' + esc(state.notice) + '</p>' : '') +
         '<p class="lead rate-line">' + esc(rate) + '</p>' +
         '<label class="fld"><span>Телефон</span><input class="inp" id="phone" inputmode="tel" type="tel" placeholder="+7 7__ ___ __ __" value="' + esc(fmtPhone(state.phone || state.me.phone)) + '"></label>' +
         '<div class="phav" id="phav">' + (prev ? '<img src="' + esc(prev) + '" alt="">' : 'Фото пока нет') + '</div>' +
@@ -1502,6 +1503,7 @@
       state.tons = m.tonnage_kg;
       state.photo = null;
       state.photoUrl = m.photo_path ? photoUrl(m.photo_path) : '';
+      state.notice = '';
       go('d-profile');
     };
     rpc('vg_me', { p_key: driverKey() }).then(function (m) { open(m); }).catch(function () { go('d-start'); });
@@ -1525,7 +1527,7 @@
       p_tonnage: state.tons, p_city: getCity()
     }).then(function (m) {
       state.me = m;
-      if (!state.photo) { toast('Профиль сохранён'); go('d-profile', false); speak('Профиль сохранён'); return; }
+      if (!state.photo) { state.notice = 'Профиль сохранён'; toast('Профиль сохранён'); go('d-profile', false); speak('Профиль сохранён'); return; }
       return fetch(CFG.PHOTO_FN, {
         method: 'POST',
         headers: { apikey: KEY, 'Content-Type': 'application/json' },
@@ -1536,6 +1538,7 @@
           if (state.me) state.me.photo_path = j.photo;
           state.photo = null;
           state.photoUrl = photoUrl(j.photo);
+          state.notice = 'Профиль сохранён';
           toast('Профиль сохранён');
           go('d-profile', false);
           speak('Профиль сохранён');

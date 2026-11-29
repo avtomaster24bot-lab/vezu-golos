@@ -95,11 +95,12 @@ def register_driver(p, phone):
     page.wait_for_selector("[data-role=driver]")
     close_overlays(page)
     page.locator("[data-role=driver]").click()
-    page.wait_for_selector("#dreg, [data-take-at], [data-counter], .empty, #dodeliver, #profbtn, #saveprof", timeout=20000)
+    # #profbtn lives in the header always — do not treat it as "already registered".
+    page.wait_for_selector("#dreg, [data-take-at], [data-counter], .empty, #dodeliver, #gosave", timeout=20000)
     close_overlays(page)
-    if page.locator("#dreg").count():
-        page.locator("#dreg").click()
-    if page.locator("#phone").count():
+    if page.locator("#dreg").count() or page.locator("#phone").count() or page.locator("#gosave").count():
+        if page.locator("#dreg").count():
+            page.locator("#dreg").click()
         page.wait_for_selector("#phone", timeout=15000)
         page.fill("#phone", phone)
         page.locator("#gonext").click()
@@ -115,16 +116,17 @@ def register_driver(p, phone):
         page.locator("#cons").check()
         page.locator("#gosave").click()
         page.wait_for_function(
-            "() => document.body.innerText.indexOf('Заявки') >= 0 || document.body.innerText.indexOf('пока нет') >= 0 || document.body.innerText.indexOf('Ошибка') >= 0 || document.body.innerText.indexOf('работе') >= 0 || document.getElementById('profbtn')",
+            "() => document.body.innerText.indexOf('Заявки') >= 0 || document.body.innerText.indexOf('пока нет') >= 0 || document.body.innerText.indexOf('работе') >= 0",
             timeout=20000,
         )
         if "Ошибка" in page.locator("#app").inner_text() and "Заявки" not in page.inner_text("body"):
             raise SystemExit("driver save failed: " + page.locator("#app").inner_text()[:400])
     # ensure profile button is visible in driver mode
     page.wait_for_function("() => { const b=document.getElementById('profbtn'); return b && !b.hidden; }", timeout=15000)
-    drv_key = page.evaluate("() => { try { return JSON.parse(localStorage.getItem('vg-key')||'null'); } catch(e){ return localStorage.getItem('vg-key'); } }")
+    # Return the raw localStorage string (already JSON-encoded by the app's ls()).
+    stored = page.evaluate("() => localStorage.getItem('vg-key') || ''")
     ctx.close(); br.close()
-    return drv_key
+    return stored
 
 
 def fill_to_confirm(cli, phone=CLI_PHONE, cargo="мебель", price=10000, wait_q=""):
@@ -157,15 +159,19 @@ def fill_to_confirm(cli, phone=CLI_PHONE, cargo="мебель", price=10000, wai
 def main():
     shots = []
     with sync_playwright() as p:
-        drv_key = register_driver(p, WRONG_PHONE)
-        if not drv_key:
+        stored_key = register_driver(p, WRONG_PHONE)
+        if not stored_key:
             raise SystemExit("missing driver key")
-        print("DRV_KEY_LEN", len(drv_key))
+        try:
+            drv_key = json.loads(stored_key)
+        except Exception:
+            drv_key = stored_key
+        print("DRV_KEY_LEN", len(drv_key or ""))
 
-        # ls() JSON-parses localStorage, so values must be JSON-encoded like the app writes them.
+        # Restore the exact localStorage value the app wrote.
         extras = (
             "try{ localStorage.setItem('vg-key', %s); localStorage.setItem('vg-role', %s);}catch(e){}\n"
-            % (json.dumps(json.dumps(drv_key)), json.dumps(json.dumps("driver")))
+            % (json.dumps(stored_key), json.dumps(json.dumps("driver")))
         )
         brD, ctxD, drv = launch(p, extras=extras)
         goto(drv)
@@ -177,18 +183,24 @@ def main():
         close_overlays(drv)
         drv.wait_for_function("() => { const b=document.getElementById('profbtn'); return b && !b.hidden; }", timeout=20000)
         drv.locator("#profbtn").click()
-        drv.wait_for_selector("#saveprof", timeout=15000)
-        body = drv.inner_text("body")
-        if "700 000 11 11" not in body and "7000001111" not in body.replace(" ", ""):
-            raise SystemExit("wrong phone not prefilled: " + body[:500])
+        try:
+            drv.wait_for_selector("#saveprof", timeout=15000)
+        except Exception:
+            shot(drv, "debug-profile-open")
+            raise SystemExit("profile did not open: " + drv.inner_text("body")[:800])
+        pre = (drv.input_value("#phone") or "").replace("\xa0", " ")
+        if "700 000 11 11" not in pre and "77000001111" not in pre.replace(" ", ""):
+            raise SystemExit("wrong phone not prefilled: " + pre + " / " + drv.inner_text("#app")[:400])
         drv.fill("#phone", RIGHT_PHONE)
         drv.locator("#saveprof").click()
         drv.wait_for_function(
-            "() => document.body.innerText.indexOf('сохранён') >= 0 || document.body.innerText.indexOf('сохранен') >= 0 || (document.querySelector('#phone') && document.querySelector('#phone').value.indexOf('091 06 01') >= 0)",
+            "() => !!(document.getElementById('profsaved') || (document.querySelector('#app .err') && document.querySelector('#app .err').innerText))",
             timeout=20000,
         )
-        if "Ошибка" in drv.locator("#app").inner_text() and "сохран" not in drv.inner_text("body").lower():
+        if drv.locator("#app .err").count() and not drv.locator("#profsaved").count():
             raise SystemExit("profile save failed: " + drv.locator("#app").inner_text()[:400])
+        if not drv.locator("#profsaved").count():
+            raise SystemExit("profile save did not confirm: " + drv.locator("#app").inner_text()[:400])
         # stay on / reopen profile for the screenshot
         if drv.locator("#saveprof").count() == 0:
             drv.locator("#profbtn").click()
