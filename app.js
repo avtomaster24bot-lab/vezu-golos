@@ -36,7 +36,8 @@
   var VG_KEEP = {
     'vg-key': 1, 'vg-dev': 1, 'vg-role': 1, 'vg-city': 1, 'vg-city-prompted': 1,
     'vg-muted': 1, 'vg-installed': 1, 'vg-push-asked': 1, 'vg-client-phone': 1, 'vg-state-v1': 1,
-    'vg-feed-seen': 1, 'vg-alerts-hide': 1, 'vg-tts-hint': 1, 'vg-brave-hint': 1, 'vg-tg-link': 1, 'vg-tgc-link': 1
+    'vg-feed-seen': 1, 'vg-alerts-hide': 1, 'vg-tts-hint': 1, 'vg-brave-hint': 1, 'vg-tg-link': 1, 'vg-tgc-link': 1,
+    'vg-consent': 1
   };
   function wipeJobLocal() {
     ls('vg-active-req', null);
@@ -243,7 +244,7 @@
     });
   }
 
-  var APP_VER = 'v30';
+  var APP_VER = 'v31';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -329,6 +330,7 @@
      Chrome на Android разрешает речь надёжно только прямо в обработчике касания.
      Фоновые фразы (опросы, новые заявки) во время прочтения заявки ждут его конца. */
   function speak(text, force, opts) {
+    if (window.VGConsent && !VGConsent.ok()) return;
     opts = opts || {};
     if (!text || (muted && !force)) return false;
     if (!tabOpen()) return false;
@@ -499,6 +501,7 @@
     try { return !!(window.speechSynthesis && (speechSynthesis.speaking || speechSynthesis.pending)); } catch (e) { return false; }
   }
   function startListen() {
+    if (window.VGConsent && !VGConsent.ok()) return;
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { toast('Голосовой ввод в этом браузере не поддерживается. Нажмите кнопку на экране.'); return; }
     unlocked = true; speechPrimed = true;
@@ -2800,7 +2803,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v30', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v31', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
@@ -2914,17 +2917,21 @@
   window.addEventListener('pageshow', onForeground);
   window.addEventListener('focus', function () { startTick(); startReqPoll(); startFeedPoll(); });
 
-  showInstallUi();
-  var chip = $('citybtn'); if (getCity()) chip.textContent = getCity();
-  ensureCity(function () {
-    restoreActive().then(function () {
-      if (state.role) setRole(state.role, false);
-      else { go('role', false); renderBanner(); }
-      startReqPoll();
-    }).catch(function () {
-      if (state.role) setRole(state.role, false);
-      else go('role', false);
+  function bootApp() {
+    showInstallUi();
+    var chip = $('citybtn'); if (getCity()) chip.textContent = getCity();
+    ensureCity(function () {
+      restoreActive().then(function () {
+        if (state.role) setRole(state.role, false);
+        else { go('role', false); renderBanner(); }
+        startReqPoll();
+      }).catch(function () {
+        if (state.role) setRole(state.role, false);
+        else go('role', false);
+      });
     });
-  });
-  startFeedPoll();
+    startFeedPoll();
+  }
+  if (window.VGConsent && VGConsent.whenReady) VGConsent.whenReady(bootApp);
+  else bootApp();
 })();

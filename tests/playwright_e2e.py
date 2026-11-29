@@ -31,6 +31,7 @@ def ls_init(extras=""):
       try{
         localStorage.setItem('vg-city', %s);
         localStorage.setItem('vg-city-prompted', '1');
+        localStorage.setItem('vg-consent', JSON.stringify({v:'pd_v1', at:'2026-01-01T00:00:00.000Z'}));
         localStorage.setItem('vg-muted', '1');
         localStorage.setItem('vg-push-asked', '1');
       }catch(e){}
@@ -80,7 +81,7 @@ def close_overlays(page):
 def client_storage_extras(page):
     raw = page.evaluate("""() => {
       const o = {};
-      for (const k of ['vg-dev','vg-active-req','vg-client-phone','vg-role','vg-city','vg-city-prompted','vg-muted','vg-seen-offers','vg-push-asked']) {
+      for (const k of ['vg-dev','vg-active-req','vg-client-phone','vg-role','vg-city','vg-city-prompted','vg-muted','vg-seen-offers','vg-push-asked','vg-consent']) {
         o[k] = localStorage.getItem(k);
       }
       return o;

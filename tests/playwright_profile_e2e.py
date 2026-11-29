@@ -32,6 +32,7 @@ def ls_init(extras=""):
       try{
         localStorage.setItem('vg-city', %s);
         localStorage.setItem('vg-city-prompted', '1');
+        localStorage.setItem('vg-consent', JSON.stringify({v:'pd_v1', at:'2026-01-01T00:00:00.000Z'}));
         localStorage.setItem('vg-muted', '1');
         localStorage.setItem('vg-push-asked', '1');
       }catch(e){}
