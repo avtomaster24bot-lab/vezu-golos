@@ -484,6 +484,7 @@
       'c-wait': 'Ищем машину. Ждём отклик водителя.',
       'c-offer': (state.offers[0] ? ('Водитель предлагает ' + priceSay(state.offers[0].price_tenge)) : 'Водитель предложил свою цену.'),
       'c-match': workPrompt(true),
+      'c-reopen': 'Водитель отменил заявку. Отправьте водителям снова или закройте её.' + (state.req && state.req.cancel_reason ? ' Причина: ' + state.req.cancel_reason + '.' : ''),
       'c-list': state.offers.length ? 'Есть предложения по цене, и вот все машины города.' : 'Никто не откликнулся, вот все машины, звоните напрямую.',
       'd-start': 'Зарегистрируйтесь: телефон, фото машины с номером и тоннаж.',
       'd-phone': 'Назовите или введите ваш телефон.',
@@ -556,7 +557,8 @@
     lines.push(priceFmt(r.price_tenge));
     var acts = '';
     if (off && off.status === 'pending') {
-      acts = '<p class="status">Ждём ответа клиента на ' + esc(priceFmt(off.price_tenge)) + '</p>';
+      acts = '<p class="status">Ждём ответа клиента на ' + esc(priceFmt(off.price_tenge)) + '</p>' +
+        '<button type="button" class="btn btn-warn" data-withdraw="' + esc(r.id) + '">Отозвать предложение</button>';
     } else {
       if (off && off.status === 'declined') acts += '<p class="notice">Клиент отказался от прошлой цены</p>';
       if (r.price_tenge != null) {
@@ -590,7 +592,7 @@
         '</div><button type="button" class="btn btn-glass" id="skiprate">Пропустить</button>';
     }
     if (st === 'done' && r.rating) h += '<p class="notice">Ваша оценка: ' + '⭐'.repeat(r.rating) + '</p>';
-    if (st === 'taken' || st === 'delivered') h += '<button type="button" class="btn btn-warn" id="cancelreq">Отменить</button>';
+    if (st === 'taken' || st === 'delivered') h += '<button type="button" class="btn btn-warn btn-xl" id="cancelreq">Отменить</button>';
     return h;
   }
   function driverWorkHtml() {
@@ -599,14 +601,14 @@
     var title = st === 'delivered' ? 'Ждём <span>подтверждения</span>' : (st === 'done' ? 'Заявка <span>выполнена</span>' : 'Заявка <span>в работе</span>');
     var lead = st === 'delivered' ? '<p class="lead">Клиент должен подтвердить доставку. Если не подтвердит — заявка закроется через 24 часа.</p>' :
       (st === 'done' ? '<p class="lead">Клиент подтвердил выполнение</p>' : '<p class="lead">Позвоните клиенту и выполните перевозку</p>');
-    var h = '<h1>' + title + '</h1>' + lead +
-      '<article class="card-drv"><h2>' + esc(fmtPhone(t.client_phone)) + '</h2><p>' +
+    var h = '<h1>' + title + '</h1>' + lead;
+    if (st === 'taken' || st === 'delivered') h += '<button type="button" class="btn btn-warn btn-xl" id="cancelreq">Отменить</button>';
+    h += '<article class="card-drv"><h2>' + esc(fmtPhone(t.client_phone)) + '</h2><p>' +
       esc(cargoPriceLine(t)) + (t.tonnage_kg ? ' · ' + esc(tonLabel(t.tonnage_kg)) : '') + '</p>' +
       (t.client_phone ? '<div class="row-btns"><a class="btn btn-call" href="tel:+' + esc(t.client_phone) + '">Позвонить</a>' +
         '<a class="btn btn-wa" target="_blank" rel="noopener" href="https://wa.me/' + esc(t.client_phone) + '">WhatsApp</a></div>' : '') +
       '</article>';
     if (st === 'taken') h += '<button type="button" class="btn btn-grad btn-xl" id="dodeliver">Доставил</button>';
-    if (st === 'taken' || st === 'delivered') h += '<button type="button" class="btn btn-warn" id="cancelreq">Отменить</button>';
     if (t.rating) h += '<p class="notice">Оценка клиента: ' + '⭐'.repeat(t.rating) + '</p>';
     h += '<button type="button" class="btn btn-card" id="tofeed">К заявкам</button>';
     return h;
@@ -658,6 +660,13 @@
         '<button type="button" class="btn btn-warn" id="cancelreq">Отменить заявку</button>';
     } else if (state.screen === 'c-match' && (state.match || (state.req && state.req.driver))) {
       h = clientWorkHtml();
+    } else if (state.screen === 'c-reopen' && state.req) {
+      var why = (state.req.cancel_reason || '').trim();
+      h = '<h1>Водитель <span>отменил</span></h1>' +
+        '<p class="notice">' + esc(why ? ('Причина: ' + why) : 'Заявка снова открыта. Можно отправить водителям ещё раз или закрыть.') + '</p>' +
+        '<p class="lead">Водители вашего города снова смогут её увидеть, если отправите ещё раз.</p>' +
+        '<button type="button" class="btn btn-grad btn-xl" id="rebroadcast">Отправить водителям снова</button>' +
+        '<button type="button" class="btn btn-warn btn-xl" id="closereq">Закрыть заявку</button>';
     } else if (state.screen === 'c-list') {
       h = '<h1>Все <span>машины</span> города</h1>' +
         (state.offers.length ? offerCards(state.offers) : '<p class="lead">Никто не откликнулся — звоните напрямую</p>') +
@@ -711,6 +720,7 @@
       h = '<h1>Ждём <span>ответа</span> клиента</h1>' +
         '<p class="price-big">' + esc(priceFmt(state.pendingOffer.price_tenge)) + '</p>' +
         '<p class="lead">Вы предложили свою цену. Скажем, когда клиент ответит.</p>' +
+        '<button type="button" class="btn btn-warn btn-xl" id="withdrawoff">Отозвать предложение</button>' +
         '<button type="button" class="btn btn-card" id="tofeed">К заявкам</button>';
     } else if (state.screen === 'd-taken' && state.taken) {
       h = driverWorkHtml();
@@ -743,6 +753,12 @@
     var pcity = $('profcity'); if (pcity) pcity.addEventListener('click', function () { unlockAudio(); openCitySheet(); });
     var tofeed = $('tofeed'); if (tofeed) tofeed.addEventListener('click', function () { state.notice = ''; go('d-feed'); loadFeed(); });
     var cancel = $('cancelreq'); if (cancel) cancel.addEventListener('click', cancelRequest);
+    var reb = $('rebroadcast'); if (reb) reb.addEventListener('click', rebroadcastRequest);
+    var clore = $('closereq'); if (clore) clore.addEventListener('click', closeReopened);
+    var woff = $('withdrawoff'); if (woff) woff.addEventListener('click', function () { withdrawOffer(); });
+    document.querySelectorAll('[data-withdraw]').forEach(function (b) {
+      b.addEventListener('click', function () { withdrawOffer(b.getAttribute('data-withdraw')); });
+    });
     var deliv = $('dodeliver'); if (deliv) deliv.addEventListener('click', markDelivered);
     var doneb = $('dodone'); if (doneb) doneb.addEventListener('click', confirmDone);
     document.querySelectorAll('[data-star]').forEach(function (b) {
@@ -909,7 +925,8 @@
       cargo: state.cargo,
       price: state.price,
       waitExpired: state.waitExpired,
-      created: state.req.created_at || null
+      created: state.req.created_at || null,
+      wasWork: !!state.req.wasWork
     });
   }
   function rememberOffers(ids) {
@@ -929,6 +946,7 @@
     if (st === 'delivered') text = 'У вас активная заявка · подтвердите доставку';
     else if (st === 'done') text = state.req.rating ? 'У вас заявка · выполнена' : 'У вас активная заявка · оцените водителя';
     else if (st === 'taken' || state.match) text = 'У вас активная заявка · В работе';
+    else if (st === 'open' && (state.req.wasWork || state.req.cancelled_by === 'driver')) text = 'Водитель отменил · выберите, что делать';
     else if (n) text = 'У вас активная заявка · ' + offerWord(n);
     else text = 'У вас активная заявка · ждём водителя';
     if (state.role === 'driver' && state.taken && (state.taken.status === 'taken' || state.taken.status === 'delivered')) {
@@ -953,14 +971,19 @@
     if (r.cargo != null && r.cargo !== undefined) state.cargo = r.cargo;
     if (r.price_tenge !== undefined) state.price = r.price_tenge;
     persistActive();
-    if (r.status === 'open' && r.cancelled_by === 'driver' && (state.match || state.req.wasWork)) {
+    if (r.status === 'open' && r.cancelled_by === 'driver') {
       state.match = null;
-      state.req.wasWork = false;
+      state.req.wasWork = true;
+      persistActive();
       renderBanner();
-      if (tabOpen()) { chime(); speak('Водитель отменил. Заявка снова открыта' + (r.cancel_reason ? '. ' + r.cancel_reason : '')); }
+      var alreadyReopen = state.screen === 'c-reopen';
+      if (tabOpen() && !alreadyReopen) {
+        chime();
+        speak('Водитель отменил. ' + (r.cancel_reason ? r.cancel_reason + '. ' : '') + 'Отправьте водителям снова или закройте заявку.');
+      }
       if (state.role === 'client') {
-        if (opts.open || ['c-match','c-wait','c-offer','c-list'].indexOf(state.screen) >= 0) {
-          if (state.waitExpired) openList(); else go('c-wait', false);
+        if (opts.open || alreadyReopen || ['c-match','c-wait','c-offer','c-list','c-reopen','role'].indexOf(state.screen) >= 0) {
+          go('c-reopen', alreadyReopen ? false : (opts.speak === false ? false : undefined));
         }
       }
       return;
@@ -1008,10 +1031,10 @@
     state.req = null; state.offers = []; state.match = null; state.waitExpired = false;
     ls('vg-active-req', null);
     renderBanner();
-    if (notice && state.role === 'client' && ['c-wait','c-offer','c-list'].indexOf(state.screen) >= 0) {
+    if (notice && state.role === 'client' && ['c-wait','c-offer','c-list','c-match','c-reopen'].indexOf(state.screen) >= 0) {
       state.notice = notice;
       go('c-tons', false);
-    } else if (['c-wait','c-offer','c-list'].indexOf(state.screen) >= 0 && state.role === 'client') {
+    } else if (['c-wait','c-offer','c-list','c-match','c-reopen'].indexOf(state.screen) >= 0 && state.role === 'client') {
       go('c-tons', false);
     }
   }
@@ -1043,6 +1066,7 @@
           state.tons = saved.tons || r.tonnage_kg || 0;
           state.cargo = saved.cargo || r.cargo || '';
           if (saved.price !== undefined) state.price = saved.price;
+          if (saved.wasWork) state.req.wasWork = true;
         } else {
           state.tick = r.created_at ? Date.parse(r.created_at) : Date.now();
           state.waitExpired = WAIT - Math.floor((Date.now() - state.tick) / 1000) <= 0;
@@ -1065,12 +1089,20 @@
       }
     }).catch(function () {});
   }
+  var CANCEL_REASONS = ['Сломалась машина', 'Не договорились', 'Клиент не отвечает', 'Другое'];
+  function cancelJobId() {
+    if (state.role === 'driver' && state.taken && state.taken.id) return state.taken.id;
+    if (state.req && state.req.id) return state.req.id;
+    return null;
+  }
   function cancelRequest() {
     unlockAudio();
-    var id = (state.req && state.req.id) || (state.taken && state.taken.id);
+    var id = cancelJobId();
     if (!id) return;
-    var inWork = (state.req && (state.req.status === 'taken' || state.req.status === 'delivered')) ||
-      (state.taken && (state.taken.status === 'taken' || state.taken.status === 'delivered'));
+    var asDriver = !!(state.role === 'driver' && state.taken && state.taken.id === id &&
+      (state.taken.status === 'taken' || state.taken.status === 'delivered'));
+    var inWork = asDriver || !!(state.req && state.req.id === id &&
+      (state.req.status === 'taken' || state.req.status === 'delivered'));
     if (!inWork) {
       if (!window.confirm || !confirm('Отменить заявку? Водители больше не увидят её.')) return;
       rpc('vg_cancel_job', { p_dev: devToken(), p_key: null, p_id: id, p_reason: '' }).then(function () {
@@ -1079,14 +1111,26 @@
       }).catch(function (e) { state.err = e.message; render(); });
       return;
     }
-    var asDriver = state.role === 'driver' && state.taken;
     var box = sheet('Отменить заявку',
       '<p class="lead">' + (asDriver ? 'Заявка снова станет открытой для других водителей.' : 'Заявка будет закрыта.') + '</p>' +
-      '<label class="fld"><span>Краткая причина</span><input class="inp" id="cancreason" maxlength="200" placeholder="Например: не смог приехать"></label>' +
+      '<div class="chips reason-chips">' + CANCEL_REASONS.map(function (label) {
+        return '<button type="button" class="qchip" data-reason="' + esc(label) + '">' + esc(label) + '</button>';
+      }).join('') + '</div>' +
+      '<label class="fld" id="reason-other" hidden><span>Своя причина</span><input class="inp" id="cancreason" maxlength="200" placeholder="Кратко, почему отменяете"></label>' +
       '<button type="button" class="btn btn-warn btn-xl" id="cancok">Отменить</button>');
+    var picked = '';
+    box.querySelectorAll('[data-reason]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        picked = b.getAttribute('data-reason') || '';
+        box.querySelectorAll('[data-reason]').forEach(function (x) { x.classList.toggle('on', x === b); });
+        var other = box.querySelector('#reason-other');
+        if (other) other.hidden = picked !== 'Другое';
+        if (picked !== 'Другое' && box.querySelector('#cancreason')) box.querySelector('#cancreason').value = '';
+      });
+    });
     box.querySelector('#cancok').addEventListener('click', function () {
-      var reason = (box.querySelector('#cancreason').value || '').trim();
-      if (reason.length < 2) { toast('Укажите короткую причину'); return; }
+      var reason = picked === 'Другое' ? ((box.querySelector('#cancreason') && box.querySelector('#cancreason').value) || '').trim() : picked;
+      if (!reason || reason.length < 2) { toast(picked === 'Другое' || !picked ? 'Укажите причину' : 'Выберите причину'); return; }
       box.close();
       rpc('vg_cancel_job', {
         p_dev: asDriver ? null : devToken(),
@@ -1096,20 +1140,51 @@
       }).then(function (res) {
         if (asDriver) {
           state.taken = null;
-          speak('Заявка снова открыта для других');
+          state.notice = 'Заявка снова открыта для других';
+          speak('Заявка снова открыта для других водителей. Причина: ' + reason);
           go('d-feed'); loadFeed();
-        } else if (res && res.status === 'open') {
-          state.match = null;
-          if (state.req) { state.req.status = 'open'; state.req.wasWork = false; }
-          persistActive();
-          speak('Водитель отменил. Заявка снова открыта');
-          go('c-wait', false);
         } else {
           clearActive('Заявка отменена' + (reason ? ': ' + reason : ''));
-          speak('Заявка отменена');
+          speak('Заявка отменена. ' + reason);
         }
       }).catch(function (e) { state.err = e.message; render(); });
     });
+  }
+  function rebroadcastRequest() {
+    unlockAudio();
+    if (!state.req || !state.req.id) return;
+    rpc('vg_rebroadcast', { p_dev: devToken(), p_id: state.req.id }).then(function (r) {
+      state.req = Object.assign(state.req || {}, r || {}, { status: 'open', cancelled_by: null, cancel_reason: null, wasWork: false });
+      state.match = null;
+      state.tick = Date.now();
+      state.left = WAIT;
+      state.waitExpired = false;
+      persistActive();
+      go('c-wait');
+      startWait();
+      speak('Отправили водителям снова');
+    }).catch(function (e) { state.err = e.message; render(); });
+  }
+  function closeReopened() {
+    unlockAudio();
+    if (!state.req || !state.req.id) return;
+    if (!window.confirm || !confirm('Закрыть заявку? Водители больше не увидят её.')) return;
+    rpc('vg_cancel_job', { p_dev: devToken(), p_key: null, p_id: state.req.id, p_reason: '' }).then(function () {
+      clearActive('Заявка закрыта');
+      speak('Заявка закрыта');
+    }).catch(function (e) { state.err = e.message; render(); });
+  }
+  function withdrawOffer(requestId) {
+    unlockAudio();
+    var id = requestId || (state.pendingOffer && state.pendingOffer.id);
+    if (!id) return;
+    rpc('vg_withdraw_offer', { p_key: driverKey(), p_request_id: id }).then(function () {
+      state.pendingOffer = null;
+      state.notice = 'Предложение отозвано';
+      if (state.screen === 'd-offer') go('d-feed', false);
+      loadFeed();
+      speak('Предложение отозвано');
+    }).catch(function (e) { state.err = e.message; render(); });
   }
   function markDelivered() {
     unlockAudio();
@@ -1320,8 +1395,13 @@
           else if (state.screen === 'd-feed') { render(); chime(); speak('Клиент отказался'); }
         }
       });
-      var newOnes = a.filter(function (r) { return !state.seenIds[r.id]; });
-      a.forEach(function (r) { state.seenIds[r.id] = 1; });
+      var newOnes = a.filter(function (r) {
+        var stamp = r.id + '@' + (r.created_at || '');
+        if (state.seenIds[stamp]) return false;
+        if (state.seenIds[r.id] === 1) { state.seenIds[stamp] = 1; return false; }
+        return true;
+      });
+      a.forEach(function (r) { state.seenIds[r.id + '@' + (r.created_at || '')] = 1; });
       var notify = already && newOnes.length && (state.screen === 'd-feed' || state.screen === 'd-offer');
       state.feed = a; state.feedGot = true;
       var work = res && res.work;
@@ -1335,10 +1415,13 @@
           chime(); speak('Клиент подтвердил: заявка выполнена');
         }
       } else if (state.taken && (prevSt === 'taken' || prevSt === 'delivered') && already) {
-        state.notice = 'Заявка закрыта';
+        var closed = res && res.closed;
+        var why = (closed && closed.reason) ? (': ' + closed.reason) : '';
+        state.notice = 'Клиент отменил заявку' + why;
         state.taken = null;
         renderBanner();
-        if (state.screen === 'd-taken') { go('d-feed', false); chime(); speak('Заявка закрыта'); }
+        if (state.screen === 'd-taken') { go('d-feed', false); chime(); speak('Клиент отменил заявку' + why); }
+        else { render(); chime(); speak('Клиент отменил заявку' + why); }
       }
       if (state.screen === 'd-feed') render();
       if (notify) { chime(); speak(reqSay(newOnes[0])); }
