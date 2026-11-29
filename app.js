@@ -39,14 +39,27 @@
   }
   function driverKey() { var k = ls('vg-key'); if (!k) { k = rnd(32); ls('vg-key', k); } return k; }
   function devToken() { var k = ls('vg-dev'); if (!k) { k = 'cd' + rnd(16); ls('vg-dev', k); } return k; }
-  function normPhone(s) {
+  function phoneDigits(s) {
     var d = String(s || '').replace(/\D/g, '');
-    if (d.length === 11 && d[0] === '8') d = '7' + d.slice(1);
-    if (d.length === 10 && d[0] === '7') d = '7' + d;
-    if (d.length === 10) d = '7' + d;
-    return /^7[0-9]{10}$/.test(d) ? d : '';
+    if (d.length && d[0] === '8') d = '7' + d.slice(1);
+    if (d.length && d[0] !== '7') d = '7' + d;
+    return d.slice(0, 11);
   }
-  function fmtPhone(p) { p = normPhone(p) || String(p || '').replace(/\D/g, ''); return p.length === 11 ? '+7 ' + p.slice(1, 4) + ' ' + p.slice(4, 7) + ' ' + p.slice(7, 9) + ' ' + p.slice(9) : (p || ''); }
+  function normPhone(s) {
+    var d = phoneDigits(s);
+    return /^77[0-9]{9}$/.test(d) ? d : '';
+  }
+  function fmtPhone(p) {
+    var d = phoneDigits(p);
+    if (!d) return '';
+    var rest = d[0] === '7' ? d.slice(1) : d;
+    var out = '+7';
+    if (rest.length) out += ' ' + rest.slice(0, 3);
+    if (rest.length > 3) out += ' ' + rest.slice(3, 6);
+    if (rest.length > 6) out += ' ' + rest.slice(6, 8);
+    if (rest.length > 8) out += ' ' + rest.slice(8, 10);
+    return out;
+  }
   function speakDigits(p) {
     p = normPhone(p) || '';
     return p ? p.split('').join(' ') : '';
@@ -136,7 +149,7 @@
   function tabOpen() { return document.visibilityState !== 'hidden'; }
   function humanErr(m) {
     m = String(m || '');
-    if (/bad_phone/.test(m)) return 'Проверьте телефон';
+    if (/bad_phone/.test(m)) return 'Укажите телефон в формате +7 7XX XXX XX XX';
     if (/phone_taken/.test(m)) return 'Этот телефон уже зарегистрирован';
     if (/need_consent/.test(m)) return 'Нужно согласие на обработку данных';
     if (/already/.test(m)) return 'Заявку уже взяли или предложение уже рассмотрено';
@@ -283,12 +296,12 @@
     var list = box.querySelector('#clist');
     CITIES.forEach(function (c) {
       var b = document.createElement('button'); b.type = 'button'; b.className = 'qchip' + (c === cur ? ' on' : ''); b.textContent = c;
-      b.addEventListener('click', function () { setCity(c); box.close(); speak('Город ' + c); if (state.screen === 'd-feed') loadFeed(); });
+      b.addEventListener('click', function () { setCity(c); box.close(); speak('Город ' + c); if (state.screen === 'd-feed') loadFeed(); else if (state.screen === 'd-profile') render(); });
       list.appendChild(b);
     });
     box.querySelector('#citygo').addEventListener('click', function () {
       var v = (box.querySelector('#cityother').value || '').trim();
-      if (v.length >= 2) { setCity(v); box.close(); }
+      if (v.length >= 2) { setCity(v); box.close(); if (state.screen === 'd-profile') render(); }
     });
   }
   function ensureCity(done) {
@@ -413,6 +426,11 @@
     $('sw-cli').classList.toggle('on', role === 'client');
     $('sw-drv').setAttribute('aria-pressed', role === 'driver' ? 'true' : 'false');
     $('sw-cli').setAttribute('aria-pressed', role === 'client' ? 'true' : 'false');
+    var pb = $('profbtn');
+    if (pb) {
+      pb.hidden = role !== 'driver';
+      pb.classList.toggle('on', role === 'driver' && state.screen === 'd-profile');
+    }
   }
   function setRole(role, speakIt) {
     markRole(role);
@@ -461,7 +479,8 @@
       'c-tons': 'Какой тоннаж нужен? Чем больше тоннаж, тем дороже услуга.',
       'c-cargo': 'Что везти? Мебель, стройматериалы, переезд, техника или свой вариант. Можно пропустить.',
       'c-price': 'Ваша цена в тенге. Можно сказать голосом или выбрать договорную.',
-      'c-phone': 'Назовите или введите телефон, чтобы водитель мог вам позвонить.',
+      'c-phone': 'Назовите или введите ваш телефон и нажмите Отправить.',
+      'c-confirm': confirmSay(),
       'c-wait': 'Ищем машину. Ждём отклик водителя.',
       'c-offer': (state.offers[0] ? ('Водитель предлагает ' + priceSay(state.offers[0].price_tenge)) : 'Водитель предложил свою цену.'),
       'c-match': workPrompt(true),
@@ -471,6 +490,7 @@
       'd-photo': 'Сфотографируйте машину так, чтобы был виден номер. Можно выбрать фото из галереи.',
       'd-tons': 'Какой тоннаж возите?',
       'd-consent': 'Подтвердите согласие: телефон и фото машины будут показаны клиентам.',
+      'd-profile': 'Ваш профиль. Телефон, фото машины, госномер, тоннаж и город. Можно исправить и сохранить.',
       'd-feed': 'Заявки вашего города. Как появится новая — скажу.',
       'd-offer': state.pendingOffer ? ('Ждём ответа клиента на вашу цену, ' + priceSay(state.pendingOffer.price_tenge)) : 'Ждём ответа клиента.',
       'd-taken': workPrompt(false)
@@ -481,13 +501,27 @@
   function go(screen, doSpeak) {
     state.screen = screen; state.err = '';
     render();
+    var pb = $('profbtn');
+    if (pb) pb.classList.toggle('on', state.role === 'driver' && screen === 'd-profile');
     if (doSpeak !== false) speak(currentPrompt());
   }
 
-  function tonsHtml(prefix) {
+  function tonsHtml(selected) {
     return '<div class="tons stack">' + TONS.map(function (t) {
-      return '<button type="button" class="btn btn-card btn-xl" data-ton="' + t.kg + '">' + esc(t.label) + '</button>';
+      return '<button type="button" class="btn btn-card btn-xl' + (selected === t.kg ? ' on' : '') + '" data-ton="' + t.kg + '">' + esc(t.label) + '</button>';
     }).join('') + '</div><p class="caption">Чем больше тоннаж, тем дороже услуга</p>';
+  }
+  function confirmSay() {
+    var cargo = state.cargo ? state.cargo : 'не указано';
+    return 'Проверьте заявку. Тоннаж: ' + (tonSay(state.tons) || '') + '. Что везти: ' + cargo + '. ' + priceSay(state.price) + '. Телефон: ' + speakDigits(state.phone) + '. Если всё верно — отправьте. Если нет — исправьте.';
+  }
+  function confirmLines() {
+    return [
+      { step: 'c-tons', k: 'Тоннаж', v: tonLabel(state.tons) || 'не указан' },
+      { step: 'c-cargo', k: 'Что везти', v: state.cargo || 'не указано' },
+      { step: 'c-price', k: 'Цена', v: priceFmt(state.price) },
+      { step: 'c-phone', k: 'Телефон', v: fmtPhone(state.phone) || 'не указан' }
+    ];
   }
 
   function driverCard(d, opts) {
@@ -607,7 +641,14 @@
     } else if (state.screen === 'c-phone') {
       h = '<h1>Ваш <span>телефон</span></h1><p class="lead">Чтобы водитель мог позвонить</p>' +
         '<label class="fld"><span>Телефон</span><input class="inp" id="phone" inputmode="tel" type="tel" placeholder="+7 7__ ___ __ __" value="' + esc(fmtPhone(state.phone)) + '"></label>' +
-        '<button type="button" class="btn btn-grad btn-xl" id="gosend">Отправить заявку</button>';
+        '<button type="button" class="btn btn-grad btn-xl" id="gosend">Отправить</button>';
+    } else if (state.screen === 'c-confirm') {
+      h = '<h1>Проверьте <span>заявку</span></h1><p class="lead">Если всё верно — отправим водителям вашего города</p>' +
+        '<div class="summary">' + confirmLines().map(function (x) {
+          return '<button type="button" class="sum-row" data-fix="' + x.step + '"><span>' + esc(x.k) + '</span><b>' + esc(x.v) + '</b></button>';
+        }).join('') + '</div>' +
+        '<button type="button" class="btn btn-grad btn-xl" id="goconfirm">✅ Всё верно, отправить</button>' +
+        '<button type="button" class="btn btn-glass" id="fixreq">✏️ Исправить</button>';
     } else if (state.screen === 'c-wait') {
       h = '<div class="search"><div class="radar" aria-hidden="true"></div>' +
         '<div class="clock" id="clock">3:00</div><p class="status">Ищем машину…</p></div>' +
@@ -644,6 +685,23 @@
       h = '<h1>Почти <span>готово</span></h1>' +
         '<label class="consent"><input type="checkbox" id="cons"><span>Мне 18+. Согласен на обработку телефона, фото машины и госномера. <b>Телефон и фото будут показаны клиентам</b>, чтобы они могли позвонить. Подробнее в <a href="privacy.html" target="_blank" rel="noopener">политике</a>.</span></label>' +
         '<button type="button" class="btn btn-grad btn-xl" id="gosave">Готово</button>';
+    } else if (state.screen === 'd-profile' && state.me) {
+      var rate = (state.me.rating_n ? starsHtml(state.me.rating_avg, state.me.rating_n) : 'Пока нет оценок');
+      var prev = state.photoUrl || (state.me.photo_path ? photoUrl(state.me.photo_path) : '');
+      h = '<h1>Мой <span>профиль</span></h1>' +
+        '<p class="lead rate-line">' + esc(rate) + '</p>' +
+        '<label class="fld"><span>Телефон</span><input class="inp" id="phone" inputmode="tel" type="tel" placeholder="+7 7__ ___ __ __" value="' + esc(fmtPhone(state.phone || state.me.phone)) + '"></label>' +
+        '<div class="phav" id="phav">' + (prev ? '<img src="' + esc(prev) + '" alt="">' : 'Фото пока нет') + '</div>' +
+        '<div class="photo-actions">' +
+        '<label class="btn btn-card">📷 Снять фото<input id="photo-cam" type="file" accept="image/*" capture="environment" hidden></label>' +
+        '<label class="btn btn-card">🖼 Из галереи<input id="photo-gal" type="file" accept="image/*" hidden></label>' +
+        '</div>' +
+        '<label class="fld"><span>Госномер</span><input class="inp" id="plate" placeholder="123ABC02" value="' + esc(state.plate || state.me.plate || '') + '"></label>' +
+        '<p class="fld-lab">Тоннаж</p>' + tonsHtml(state.tons || state.me.tonnage_kg) +
+        '<p class="lead city-line">Город: <b>' + esc(getCity() || state.me.city || 'не выбран') + '</b></p>' +
+        '<button type="button" class="btn btn-glass" id="profcity">Сменить город</button>' +
+        '<button type="button" class="btn btn-grad btn-xl" id="saveprof">Сохранить</button>' +
+        '<button type="button" class="btn btn-glass" id="backprof">Назад</button>';
     } else if (state.screen === 'd-feed') {
       h = '<h1>Заявки <span>сейчас</span></h1>' +
         (state.notice ? '<p class="notice" id="drv-notice">' + esc(state.notice) + '</p>' : '') +
@@ -670,10 +728,18 @@
     document.querySelectorAll('[data-ton]').forEach(function (b) {
       b.addEventListener('click', function () { pickTons(+b.getAttribute('data-ton')); });
     });
-    var send = $('gosend'); if (send) send.addEventListener('click', sendRequest);
+    var send = $('gosend'); if (send) send.addEventListener('click', goConfirm);
+    var conf = $('goconfirm'); if (conf) conf.addEventListener('click', sendRequest);
+    var fix = $('fixreq'); if (fix) fix.addEventListener('click', function () { state.reviewing = true; go('c-phone'); });
+    document.querySelectorAll('[data-fix]').forEach(function (b) {
+      b.addEventListener('click', function () { state.reviewing = true; go(b.getAttribute('data-fix')); });
+    });
     var next = $('gonext'); if (next) next.addEventListener('click', driverNext);
     var dreg = $('dreg'); if (dreg) dreg.addEventListener('click', function () { go('d-phone'); });
     var save = $('gosave'); if (save) save.addEventListener('click', saveDriver);
+    var spr = $('saveprof'); if (spr) spr.addEventListener('click', saveDriverProfile);
+    var bpr = $('backprof'); if (bpr) bpr.addEventListener('click', leaveProfile);
+    var pcity = $('profcity'); if (pcity) pcity.addEventListener('click', function () { unlockAudio(); openCitySheet(); });
     var tofeed = $('tofeed'); if (tofeed) tofeed.addEventListener('click', function () { state.notice = ''; go('d-feed'); loadFeed(); });
     var cancel = $('cancelreq'); if (cancel) cancel.addEventListener('click', cancelRequest);
     var deliv = $('dodeliver'); if (deliv) deliv.addEventListener('click', markDelivered);
@@ -686,7 +752,7 @@
       b.addEventListener('click', function () { pickCargo(b.getAttribute('data-cargo')); });
     });
     var goc = $('gocargo'); if (goc) goc.addEventListener('click', confirmCargo);
-    var skc = $('skipcargo'); if (skc) skc.addEventListener('click', function () { unlockAudio(); state.cargo = ''; go('c-price'); });
+    var skc = $('skipcargo'); if (skc) skc.addEventListener('click', function () { unlockAudio(); state.cargo = ''; go(state.reviewing ? 'c-confirm' : 'c-price'); });
     document.querySelectorAll('[data-price]').forEach(function (b) {
       b.addEventListener('click', function () { setClientPrice(+b.getAttribute('data-price'), true); });
     });
@@ -706,9 +772,7 @@
       b.addEventListener('click', function () { decideOffer(b.getAttribute('data-decline'), false); });
     });
     var ph = $('phone');
-    if (ph) ph.addEventListener('input', function () {
-      var n = this.value.replace(/\D/g, '').slice(0, 11); this.value = fmtPhone(n.length === 10 || n.length === 11 ? (n[0] === '8' || n[0] === '7' ? n : n) : n);
-    });
+    if (ph) ph.addEventListener('input', function () { this.value = fmtPhone(this.value); });
     ['photo-cam', 'photo-gal'].forEach(function (id) {
       var inp = $(id); if (!inp) return;
       inp.addEventListener('change', function () { if (this.files && this.files[0]) loadPhoto(this.files[0]); });
@@ -718,8 +782,9 @@
   function pickTons(kg) {
     unlockAudio();
     state.tons = kg;
+    if (state.screen === 'd-profile') { render(); return; }
     if (state.role === 'driver') { go('d-consent'); return; }
-    go('c-cargo');
+    go(state.reviewing ? 'c-confirm' : 'c-cargo');
   }
   function pickCargo(id) {
     unlockAudio();
@@ -728,19 +793,19 @@
     if (c.id === 'другое') {
       state.cargo = ($('cargo-txt') && $('cargo-txt').value.trim()) || '';
       var t = $('cargo-txt'); if (t) t.focus();
-      if (state.cargo) go('c-price');
+      if (state.cargo) go(state.reviewing ? 'c-confirm' : 'c-price');
       else toast('Напишите или скажите, что везти');
       return;
     }
     state.cargo = c.say;
-    go('c-price');
+    go(state.reviewing ? 'c-confirm' : 'c-price');
   }
   function confirmCargo() {
     unlockAudio();
     var t = $('cargo-txt');
     var v = t ? t.value.trim() : (state.cargo || '');
     state.cargo = v.slice(0, 120);
-    go('c-price');
+    go(state.reviewing ? 'c-confirm' : 'c-price');
   }
   function setClientPrice(n, advance) {
     unlockAudio();
@@ -762,8 +827,7 @@
     afterPrice();
   }
   function afterPrice() {
-    if (normPhone(state.phone)) sendRequest();
-    else go('c-phone');
+    go(state.reviewing ? 'c-confirm' : 'c-phone');
   }
 
   function shrinkJpeg(file) {
@@ -789,12 +853,23 @@
     }).catch(function (e) { state.err = e.message; render(); });
   }
 
+  function goConfirm() {
+    unlockAudio();
+    var inp = $('phone');
+    var ph = normPhone(inp ? inp.value : state.phone);
+    if (!ph) { state.err = 'Укажите телефон в формате +7 7XX XXX XX XX'; render(); return; }
+    state.phone = ph; ls('vg-client-phone', ph);
+    if (!getCity()) { openCitySheet(); state.err = 'Сначала выберите город в шапке'; render(); return; }
+    if (!state.tons) { go('c-tons'); return; }
+    go('c-confirm');
+  }
   function sendRequest() {
     unlockAudio();
     var inp = $('phone');
     var ph = normPhone(inp ? inp.value : state.phone);
-    if (!ph) { state.err = 'Укажите телефон'; render(); return; }
+    if (!ph) { state.err = 'Укажите телефон в формате +7 7XX XXX XX XX'; if (state.screen !== 'c-confirm') { render(); return; } go('c-phone'); return; }
     state.phone = ph; ls('vg-client-phone', ph);
+    state.reviewing = false;
     if (!getCity()) { openCitySheet(); state.err = 'Сначала выберите город в шапке'; render(); return; }
     if (hasStoredRequest() && state.req && state.req.status === 'open') {
       openActiveRequest(true); return;
@@ -1329,9 +1404,24 @@
       if (/соглас|принима|да,?\s*хорошо|беру/.test(low) && state.offers[0]) { decideOffer(state.offers[0].id, true); return; }
       if (/отказ|не соглас|нет/.test(low) && state.offers[0]) { decideOffer(state.offers[0].id, false); return; }
     }
-    if (state.screen === 'c-phone' || state.screen === 'd-phone') {
+    if (state.screen === 'c-phone' || state.screen === 'd-phone' || state.screen === 'd-profile' || state.screen === 'c-confirm') {
       var p = parsePhoneSpeech(text);
-      if (p) { state.phone = p; if (state.screen === 'c-phone') sendRequest(); else { render(); go('d-photo'); } return; }
+      if (p) {
+        state.phone = p;
+        var pin = $('phone'); if (pin) pin.value = fmtPhone(p);
+        if (state.screen === 'c-phone') goConfirm();
+        else if (state.screen === 'd-phone') { render(); go('d-photo'); }
+        else render();
+        return;
+      }
+    }
+    if (state.screen === 'c-confirm') {
+      var lowc = text.toLowerCase().replace(/ё/g, 'е');
+      if (/все верн|всё верн|отправ|подтверд|да$/.test(lowc)) { sendRequest(); return; }
+      if (/исправ|назад|нет/.test(lowc)) { state.reviewing = true; go('c-phone'); return; }
+    }
+    if (state.screen === 'd-profile') {
+      if (/сохрани/.test(text.toLowerCase())) { saveDriverProfile(); return; }
     }
     if (state.screen === 'd-photo') {
       var pl = text.replace(/\s+/g, '').toUpperCase();
@@ -1401,6 +1491,60 @@
     });
   }
 
+  function openDriverProfile() {
+    unlockAudio();
+    if (state.role !== 'driver') return;
+    var open = function (m) {
+      if (!m || !m.photo_path) { go('d-start'); return; }
+      state.me = m;
+      state.phone = m.phone;
+      state.plate = m.plate || '';
+      state.tons = m.tonnage_kg;
+      state.photo = null;
+      state.photoUrl = m.photo_path ? photoUrl(m.photo_path) : '';
+      go('d-profile');
+    };
+    rpc('vg_me', { p_key: driverKey() }).then(function (m) { open(m); }).catch(function () { go('d-start'); });
+  }
+  function leaveProfile() {
+    if (state.taken && (state.taken.status === 'taken' || state.taken.status === 'delivered')) go('d-taken');
+    else { go('d-feed'); loadFeed(); }
+  }
+  function saveDriverProfile() {
+    unlockAudio();
+    var inp = $('phone');
+    var ph = normPhone(inp ? inp.value : state.phone);
+    if (!ph) { state.err = 'Укажите телефон в формате +7 7XX XXX XX XX'; render(); return; }
+    var pl = $('plate'); if (pl) state.plate = pl.value.trim();
+    state.phone = ph;
+    if (!state.tons) { state.err = 'Выберите тоннаж'; render(); return; }
+    if (!getCity()) { openCitySheet(); state.err = 'Выберите город в шапке'; render(); return; }
+    if (!state.photo && !(state.me && state.me.photo_path)) { state.err = 'Нужно фото машины с номером'; render(); return; }
+    rpc('vg_update_driver', {
+      p_key: driverKey(), p_phone: ph, p_plate: state.plate || '',
+      p_tonnage: state.tons, p_city: getCity()
+    }).then(function (m) {
+      state.me = m;
+      if (!state.photo) { toast('Профиль сохранён'); go('d-profile', false); speak('Профиль сохранён'); return; }
+      return fetch(CFG.PHOTO_FN, {
+        method: 'POST',
+        headers: { apikey: KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: driverKey(), image: state.photo })
+      }).then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok) throw new Error(humanErr(j && j.error));
+          if (state.me) state.me.photo_path = j.photo;
+          state.photo = null;
+          state.photoUrl = photoUrl(j.photo);
+          toast('Профиль сохранён');
+          go('d-profile', false);
+          speak('Профиль сохранён');
+        });
+      });
+    }).catch(function (e) { state.err = e.message; render(); });
+  }
+
+  if ($('profbtn')) $('profbtn').addEventListener('click', openDriverProfile);
   if ($('reqban')) $('reqban').addEventListener('click', function () {
     unlockAudio();
     if (state.role === 'driver' && state.taken && state.taken.id) { go('d-taken', true); return; }

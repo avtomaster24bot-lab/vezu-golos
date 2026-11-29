@@ -126,3 +126,20 @@ h1 span{background:linear-gradient(90deg,var(--acc1),var(--acc2));-webkit-backgr
 .btn-warn{background:#3b1d24;border:1px solid #6d2f3d;min-height:56px;font-size:18px}
 .stars{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
 .stars .star{font-size:20px;min-height:52px;padding:10px 12px}
+
+.profbtn{display:block;width:min(520px,calc(100% - 32px));margin:10px auto 0;border:1px solid var(--line);
+  background:var(--card);border-radius:16px;padding:12px 14px;font-weight:800;font-size:16px;
+  text-align:center;cursor:pointer;color:inherit;min-height:48px}
+.profbtn[hidden]{display:none!important}
+.profbtn.on{border-color:var(--acc1)}
+.tons .btn.on{border-color:var(--acc1);box-shadow:inset 0 0 0 2px var(--acc1)}
+.rate-line,.city-line{margin:0 0 14px}
+.city-line b{color:var(--txt)}
+.fld-lab{color:var(--mut);font-size:14px;margin:8px 0 6px}
+#profcity,#backprof,#fixreq{margin:0 0 12px;min-height:56px;font-size:18px}
+.summary{display:flex;flex-direction:column;gap:10px;margin:0 0 18px}
+.sum-row{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;
+  border:1px solid var(--line);background:var(--card);border-radius:18px;padding:14px 16px;
+  color:inherit;text-align:left;cursor:pointer}
+.sum-row span{color:var(--mut);font-size:13px;font-weight:700}
+.sum-row b{font-size:20px;font-weight:800}

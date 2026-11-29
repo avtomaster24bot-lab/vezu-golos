@@ -127,6 +127,9 @@ def fill_client_request(cli, *, cargo="мебель", price=10000, wait_q=""):
     if cli.locator("#phone").count():
         cli.fill("#phone", CLI_PHONE)
         cli.locator("#gosend").click()
+    if cli.locator("#goconfirm").count() or cli.locator("#fixreq").count():
+        cli.wait_for_selector("#goconfirm")
+        cli.locator("#goconfirm").click()
     close_overlays(cli)
     cli.wait_for_selector(".clock", timeout=15000)
     close_overlays(cli)
