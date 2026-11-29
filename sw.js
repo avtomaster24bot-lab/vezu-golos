@@ -1,5 +1,5 @@
 /* ВЕЗУ Голос: сеть в первую очередь, кэш — для офлайна start_url */
-var CACHE = 'vezu-golos-v3';
+var CACHE = 'vezu-golos-v4';
 var SHELL = ['./', 'index.html', 'privacy.html', 'style.css', 'app.js', 'config.js',
   'favicon.svg', 'manifest.webmanifest', 'vendor/qrcode.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-192.png', 'icons/maskable-512.png',
@@ -38,3 +38,33 @@ self.addEventListener('fetch', function (e) {
   }));
 });
 self.addEventListener('message', function (e) { if (e.data === 'skip') self.skipWaiting(); });
+
+self.addEventListener('push', function (e) {
+  var data = {};
+  try { data = e.data ? e.data.json() : {}; } catch (err) {
+    try { data = { body: e.data && e.data.text() }; } catch (e2) {}
+  }
+  var title = data.title || 'ВЕЗУ Голос';
+  var body = data.body || 'Есть обновление по заявке';
+  var url = data.url || './';
+  e.waitUntil(self.registration.showNotification(title, {
+    body: body,
+    icon: 'icons/icon-192.png',
+    badge: 'icons/icon-192.png',
+    data: { url: url, kind: data.kind || '' },
+    vibrate: [120, 60, 120]
+  }));
+});
+self.addEventListener('notificationclick', function (e) {
+  e.notification.close();
+  var url = (e.notification.data && e.notification.data.url) || './';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].url.indexOf(self.registration.scope) === 0 && list[i].focus) {
+        try { list[i].postMessage({ type: 'vg-push-click', kind: (e.notification.data || {}).kind }); } catch (err) {}
+        return list[i].focus();
+      }
+    }
+    if (self.clients.openWindow) return self.clients.openWindow(url);
+  }));
+});

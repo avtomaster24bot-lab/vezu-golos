@@ -113,3 +113,14 @@ h1 span{background:linear-gradient(90deg,var(--acc1),var(--acc2));-webkit-backgr
 .price-big{font-size:32px;font-weight:800;margin:8px 0 12px;text-align:center}
 .notice{background:#221c4a;border:1px solid var(--acc1);border-radius:18px;padding:14px;margin:0 0 14px;text-align:center;font-weight:700}
 .offer-card h2{color:#fff}
+
+.reqban{display:block;width:min(520px,calc(100% - 32px));margin:10px auto 0;border:0;border-radius:16px;
+  padding:12px 14px;font-weight:800;font-size:16px;text-align:left;cursor:pointer;color:#0b0b1f;
+  background:linear-gradient(90deg,var(--acc1),var(--acc2))}
+.reqban[hidden]{display:none!important}
+.updbar{width:min(520px,calc(100% - 32px));margin:8px auto 0;background:#221c4a;border:1px solid var(--acc1);
+  border-radius:14px;padding:10px 12px;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.updbar[hidden]{display:none!important}
+.updgo{border:0;border-radius:12px;background:linear-gradient(90deg,var(--acc1),var(--acc2));color:#0b0b1f;
+  font-weight:800;padding:8px 12px;cursor:pointer}
+.btn-warn{background:#3b1d24;border:1px solid #6d2f3d;min-height:56px;font-size:18px}

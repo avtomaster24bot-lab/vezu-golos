@@ -141,7 +141,7 @@
     if (/need_consent/.test(m)) return 'Нужно согласие на обработку данных';
     if (/already/.test(m)) return 'Заявку уже взяли или предложение уже рассмотрено';
     if (/bad_price|need_price/.test(m)) return 'Укажите цену от 500 ₸';
-    if (/no_offer/.test(m)) return 'Предложение уже недействительно';
+    if (/no_offer|no_request/.test(m)) return 'Заявка уже закрыта или не найдена';
     if (/no_driver|need_photo/.test(m)) return 'Сначала закончите регистрацию и фото машины';
     if (/Failed to fetch|NetworkError|aborted/i.test(m)) return 'Нет связи, попробуйте ещё раз';
     return m || 'Ошибка';
@@ -400,22 +400,29 @@
   }
 
   /* ---------- состояние и экраны ---------- */
-  var state = { role: ls('vg-role') || '', screen: 'role', me: null, req: null, tons: 0, cargo: '', phone: ls('vg-client-phone') || '', photo: null, plate: '', err: '', notice: '', tick: 0, left: 0, feed: [], match: null, list: [], offers: [], seenIds: {}, seenDecisions: {}, price: undefined, waitExpired: false, taken: null, pendingOffer: null };
+  var state = { role: ls('vg-role') || '', screen: 'role', me: null, req: null, tons: 0, cargo: '', phone: ls('vg-client-phone') || '', photo: null, plate: '', err: '', notice: '', tick: 0, left: 0, feed: [], match: null, list: [], offers: [], seenIds: {}, seenDecisions: {}, seenOffers: ls('vg-seen-offers') || {}, price: undefined, waitExpired: false, taken: null, pendingOffer: null, restored: false };
   var tickTimer = 0, pollTimer = 0, feedTimer = 0;
 
-  function setRole(role, speakIt) {
+  function markRole(role) {
     state.role = role; ls('vg-role', role);
     $('sw-drv').classList.toggle('on', role === 'driver');
     $('sw-cli').classList.toggle('on', role === 'client');
     $('sw-drv').setAttribute('aria-pressed', role === 'driver' ? 'true' : 'false');
     $('sw-cli').setAttribute('aria-pressed', role === 'client' ? 'true' : 'false');
+  }
+  function setRole(role, speakIt) {
+    markRole(role);
     if (!getCity()) openCitySheet();
+    startReqPoll();
     if (role === 'driver') {
       rpc('vg_me', { p_key: driverKey() }).then(function (m) {
         state.me = m;
         if (m && m.photo_path) go('d-feed', speakIt);
         else go('d-start', speakIt);
+        maybeAskPush(false);
       }).catch(function () { go('d-start', speakIt); });
+    } else if (hasStoredRequest()) {
+      openActiveRequest(speakIt);
     } else go('c-tons', speakIt);
   }
 
@@ -528,9 +535,11 @@
         '<button type="button" class="btn btn-grad btn-xl" id="gosend">Отправить заявку</button>';
     } else if (state.screen === 'c-wait') {
       h = '<div class="search"><div class="radar" aria-hidden="true"></div>' +
-        '<div class="clock" id="clock">3:00</div><p class="status">Ищем машину…</p></div>';
+        '<div class="clock" id="clock">3:00</div><p class="status">Ищем машину…</p></div>' +
+        '<button type="button" class="btn btn-warn" id="cancelreq">Отменить заявку</button>';
     } else if (state.screen === 'c-offer') {
-      h = '<h1>Водитель <span>предлагает</span> цену</h1>' + offerCards(state.offers);
+      h = '<h1>Водитель <span>предлагает</span> цену</h1>' + offerCards(state.offers) +
+        '<button type="button" class="btn btn-warn" id="cancelreq">Отменить заявку</button>';
     } else if (state.screen === 'c-match' && state.match) {
       h = '<h1>Заявка <span>принята</span></h1>' +
         (state.req && state.req.agreed_price ? '<p class="lead">Цена ' + esc(priceFmt(state.req.agreed_price)) + '</p>' : '') +
@@ -538,7 +547,8 @@
     } else if (state.screen === 'c-list') {
       h = '<h1>Все <span>машины</span> города</h1>' +
         (state.offers.length ? offerCards(state.offers) : '<p class="lead">Никто не откликнулся — звоните напрямую</p>') +
-        (state.list.length ? state.list.map(function (d) { return driverCard(d); }).join('') : (state.offers.length ? '' : '<p class="empty">В этом городе пока нет машин на такой тоннаж. Попробуйте позже или другой город.</p>'));
+        (state.list.length ? state.list.map(function (d) { return driverCard(d); }).join('') : (state.offers.length ? '' : '<p class="empty">В этом городе пока нет машин на такой тоннаж. Попробуйте позже или другой город.</p>')) +
+        '<button type="button" class="btn btn-warn" id="cancelreq">Отменить заявку</button>';
     } else if (state.screen === 'd-start') {
       h = '<h1>Регистрация <span>водителя</span></h1><p class="lead">Телефон, фото машины с номером, тоннаж — и всё</p>' +
         '<button type="button" class="btn btn-grad btn-xl" id="dreg">Зарегистрироваться</button>';
@@ -585,6 +595,7 @@
     app.innerHTML = h;
     bindScreen();
     if (state.screen === 'c-wait') drawClock();
+    renderBanner();
   }
 
   function bindScreen() {
@@ -599,6 +610,7 @@
     var dreg = $('dreg'); if (dreg) dreg.addEventListener('click', function () { go('d-phone'); });
     var save = $('gosave'); if (save) save.addEventListener('click', saveDriver);
     var tofeed = $('tofeed'); if (tofeed) tofeed.addEventListener('click', function () { state.notice = ''; go('d-feed'); loadFeed(); });
+    var cancel = $('cancelreq'); if (cancel) cancel.addEventListener('click', cancelRequest);
     document.querySelectorAll('[data-cargo]').forEach(function (b) {
       b.addEventListener('click', function () { pickCargo(b.getAttribute('data-cargo')); });
     });
@@ -713,13 +725,18 @@
     if (!ph) { state.err = 'Укажите телефон'; render(); return; }
     state.phone = ph; ls('vg-client-phone', ph);
     if (!getCity()) { openCitySheet(); state.err = 'Сначала выберите город в шапке'; render(); return; }
+    if (hasStoredRequest() && state.req && state.req.status === 'open') {
+      openActiveRequest(true); return;
+    }
     if (!state.tons) { go('c-tons'); return; }
     rpc('vg_create_request', {
       p_dev: devToken(), p_phone: ph, p_tonnage: state.tons, p_city: getCity(),
       p_cargo: state.cargo || '', p_price: state.price == null ? null : state.price
     }).then(function (r) {
-      state.req = r; state.tick = Date.now(); state.left = WAIT; state.waitExpired = false; state.offers = [];
+      state.req = r; state.tick = Date.now(); state.left = WAIT; state.waitExpired = false; state.offers = []; state.match = null;
+      persistActive();
       go('c-wait'); startWait();
+      maybeAskPush(true);
     }).catch(function (e) { state.err = e.message; render(); });
   }
 
@@ -730,43 +747,260 @@
     var m = Math.floor(left / 60), s = left % 60;
     el.textContent = m + ':' + (s < 10 ? '0' : '') + s;
   }
+
+  function hasStoredRequest() {
+    if (state.req && state.req.id && state.req.status !== 'cancelled' && !state.req.stale) return true;
+    var saved = ls('vg-active-req');
+    return !!(saved && saved.id);
+  }
+  function persistActive() {
+    if (!state.req || !state.req.id) { ls('vg-active-req', null); return; }
+    ls('vg-active-req', {
+      id: state.req.id,
+      tick: state.tick,
+      tons: state.tons,
+      cargo: state.cargo,
+      price: state.price,
+      waitExpired: state.waitExpired,
+      created: state.req.created_at || null
+    });
+  }
+  function rememberOffers(ids) {
+    ids.forEach(function (id) { state.seenOffers[id] = 1; });
+    ls('vg-seen-offers', state.seenOffers);
+  }
+  function offerWord(n) {
+    return n + ' ' + plural(n, 'предложение', 'предложения', 'предложений');
+  }
+  function renderBanner() {
+    var el = $('reqban'); if (!el) return;
+    var live = state.req && state.req.id && !state.req.stale && state.req.status !== 'cancelled';
+    if (!live) { el.hidden = true; el.textContent = ''; return; }
+    var n = (state.offers || []).length;
+    var text;
+    if (state.req.status === 'taken' || state.match) text = 'У вас активная заявка · принята';
+    else if (n) text = 'У вас активная заявка · ' + offerWord(n);
+    else text = 'У вас активная заявка · ждём водителя';
+    el.hidden = false;
+    el.textContent = text;
+  }
+  function applyRequest(r, opts) {
+    opts = opts || {};
+    if (!r) return;
+    if (r.status === 'cancelled' || r.stale || r.status === 'expired') {
+      if (r.status === 'taken' && r.driver && !r.stale) { /* keep */ } else {
+        clearActive(r.status === 'cancelled' ? 'Заявка отменена' : (r.stale || r.status === 'expired' ? 'Заявка истекла' : ''));
+        return;
+      }
+    }
+    state.req = Object.assign(state.req || {}, r);
+    if (r.tonnage_kg) state.tons = r.tonnage_kg;
+    if (r.cargo != null && r.cargo !== undefined) state.cargo = r.cargo;
+    if (r.price_tenge !== undefined) state.price = r.price_tenge;
+    persistActive();
+    if (r.status === 'taken' && r.driver) {
+      var wasMatch = !!state.match;
+      showMatch(r, wasMatch && !opts.fromVisible);
+      return;
+    }
+    var offers = r.offers || [];
+    var was = (state.offers || []).map(function (o) { return o.id; }).join(',');
+    var unseen = offers.filter(function (o) { return !state.seenOffers[o.id]; });
+    state.offers = offers;
+    renderBanner();
+    var onReqScreen = ['c-wait', 'c-offer', 'c-list', 'c-match'].indexOf(state.screen) >= 0;
+    if (unseen.length && (opts.fromVisible || tabOpen())) {
+      rememberOffers(unseen.map(function (o) { return o.id; }));
+      chime();
+      speak('Водитель предлагает ' + priceSay(unseen[0].price_tenge));
+    }
+    if (state.role !== 'client' && !onReqScreen) return;
+    if (opts.open) {
+      rememberOffers(offers.map(function (o) { return o.id; }));
+      if (offers.length && !state.waitExpired) go('c-offer', opts.speak === false ? false : undefined);
+      else if (state.waitExpired) openList();
+      else go('c-wait', opts.speak === false ? false : undefined);
+      return;
+    }
+    if (offers.length && state.screen === 'c-wait') {
+      rememberOffers(offers.map(function (o) { return o.id; }));
+      go('c-offer');
+      return;
+    }
+    if (state.screen === 'c-offer' && offers.map(function (o) { return o.id; }).join(',') !== was) render();
+    if (state.screen === 'c-list' && offers.map(function (o) { return o.id; }).join(',') !== was) render();
+  }
+  function clearActive(notice) {
+    state.req = null; state.offers = []; state.match = null; state.waitExpired = false;
+    ls('vg-active-req', null);
+    renderBanner();
+    if (notice && state.role === 'client' && ['c-wait','c-offer','c-list'].indexOf(state.screen) >= 0) {
+      state.notice = notice;
+      go('c-tons', false);
+    } else if (['c-wait','c-offer','c-list'].indexOf(state.screen) >= 0 && state.role === 'client') {
+      go('c-tons', false);
+    }
+  }
+  function openActiveRequest(speakIt) {
+    if (!state.req || !state.req.id) {
+      var saved = ls('vg-active-req');
+      if (!saved || !saved.id) { go('c-tons', speakIt); return; }
+      state.req = { id: saved.id };
+      state.tick = saved.tick || Date.now();
+      state.tons = saved.tons || 0;
+      state.cargo = saved.cargo || '';
+      state.price = saved.price;
+      state.waitExpired = !!saved.waitExpired || (WAIT - Math.floor((Date.now() - (saved.tick || Date.now())) / 1000) <= 0);
+    }
+    markRole('client');
+    startReqPoll();
+    rpc('vg_request_get', { p_dev: devToken(), p_id: state.req.id }).then(function (r) {
+      applyRequest(r, { open: true, speak: speakIt !== false });
+    }).catch(function () { go('c-tons', speakIt); });
+  }
+  function restoreActive() {
+    return rpc('vg_client_active', { p_dev: devToken() }).then(function (r) {
+      var saved = ls('vg-active-req');
+      if (r && r.id) {
+        state.req = r;
+        if (saved && saved.id === r.id) {
+          state.tick = saved.tick || Date.now();
+          state.waitExpired = !!saved.waitExpired || (WAIT - Math.floor((Date.now() - (saved.tick || Date.now())) / 1000) <= 0);
+          state.tons = saved.tons || r.tonnage_kg || 0;
+          state.cargo = saved.cargo || r.cargo || '';
+          if (saved.price !== undefined) state.price = saved.price;
+        } else {
+          state.tick = r.created_at ? Date.parse(r.created_at) : Date.now();
+          state.waitExpired = WAIT - Math.floor((Date.now() - state.tick) / 1000) <= 0;
+          state.tons = r.tonnage_kg || 0;
+          state.cargo = r.cargo || '';
+          state.price = r.price_tenge;
+        }
+        persistActive();
+        applyRequest(r, { fromVisible: tabOpen(), open: false });
+      } else if (saved && saved.id) {
+        state.req = { id: saved.id };
+        state.tick = saved.tick || Date.now();
+        state.tons = saved.tons || 0;
+        state.cargo = saved.cargo || '';
+        state.price = saved.price;
+        state.waitExpired = !!saved.waitExpired;
+        return rpc('vg_request_get', { p_dev: devToken(), p_id: saved.id }).then(function (rr) {
+          applyRequest(rr, { fromVisible: tabOpen() });
+        }).catch(function () { ls('vg-active-req', null); });
+      }
+    }).catch(function () {});
+  }
+  function cancelRequest() {
+    unlockAudio();
+    if (!state.req || !state.req.id) return;
+    if (!window.confirm || !confirm('Отменить заявку? Водители больше не увидят её.')) return;
+    rpc('vg_cancel_request', { p_dev: devToken(), p_id: state.req.id }).then(function () {
+      clearActive('Заявка отменена');
+      speak('Заявка отменена');
+    }).catch(function (e) { state.err = e.message; render(); });
+  }
+  function b64urlToBytes(s) {
+    s = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    var raw = atob(s), a = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) a[i] = raw.charCodeAt(i);
+    return a;
+  }
+  function maybeAskPush(afterRequest) {
+    if (!('Notification' in window) || !navigator.serviceWorker) return;
+    if (Notification.permission === 'granted') { savePushSub(); return; }
+    if (Notification.permission === 'denied') return;
+    if (!afterRequest && ls('vg-push-asked')) return;
+    var msg = afterRequest
+      ? 'Включите уведомления, чтобы узнать ответ водителя'
+      : 'Включите уведомления о новых заявках и ответе клиента';
+    var box = sheet('Уведомления', '<p class="lead">' + esc(msg) + '</p><button type="button" class="btn btn-grad btn-xl" id="pushok">Включить</button>');
+    ls('vg-push-asked', 1);
+    box.querySelector('#pushok').addEventListener('click', function () {
+      box.close();
+      requestPush();
+    });
+  }
+  function requestPush() {
+    if (!('Notification' in window)) return;
+    Notification.requestPermission().then(function (perm) {
+      if (perm === 'granted') savePushSub();
+    }).catch(function () {});
+  }
+  function savePushSub() {
+    if (!navigator.serviceWorker || !CFG.VAPID_PUBLIC) return;
+    navigator.serviceWorker.ready.then(function (reg) {
+      if (!reg.pushManager) return;
+      return reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: b64urlToBytes(CFG.VAPID_PUBLIC)
+      }).then(function (sub) {
+        var j = sub.toJSON();
+        var keys = j.keys || {};
+        return rpc('vg_push_upsert', {
+          p_dev: devToken(),
+          p_key: ls('vg-key') || null,
+          p_endpoint: j.endpoint,
+          p_p256dh: keys.p256dh,
+          p_auth: keys.auth,
+          p_city: getCity()
+        });
+      });
+    }).catch(function () {});
+  }
+
   function startWait() {
-    clearInterval(tickTimer); clearInterval(pollTimer);
+    clearInterval(tickTimer);
     tickTimer = setInterval(function () {
-      if (['c-wait', 'c-offer', 'c-list'].indexOf(state.screen) < 0) { clearInterval(tickTimer); return; }
+      if (['c-wait', 'c-offer', 'c-list'].indexOf(state.screen) < 0) return;
       drawClock();
       if (state.left <= 0 && !state.waitExpired) openList();
     }, 250);
-    pollTimer = setInterval(pollRequest, 3000);
+    startReqPoll();
     pollRequest();
   }
-  function showMatch(r) {
-    clearInterval(tickTimer); clearInterval(pollTimer);
-    state.match = r.driver;
-    if (r.agreed_price && state.req) state.req.agreed_price = r.agreed_price;
-    go('c-match'); chime();
+  function startReqPoll() {
+    clearInterval(pollTimer);
+    pollTimer = setInterval(function () {
+      if (!tabOpen()) return;
+      if (!state.req || !state.req.id) return;
+      if (state.req.status === 'cancelled' || state.req.stale) return;
+      if (state.match && state.req.status === 'taken') return;
+      pollRequest();
+    }, 4000);
   }
-  function pollRequest() {
+  function showMatch(r, silent) {
+    clearInterval(tickTimer);
+    state.match = r.driver;
+    if (state.req) {
+      state.req.status = 'taken';
+      if (r.agreed_price) state.req.agreed_price = r.agreed_price;
+    }
+    persistActive();
+    renderBanner();
+    if (state.role === 'client' || ['c-wait','c-offer','c-list','c-match'].indexOf(state.screen) >= 0) {
+      go('c-match', silent ? false : undefined);
+    }
+    if (!silent) chime();
+  }
+  function pollRequest(fromVisible) {
     if (!state.req || !state.req.id) return;
-    if (['c-wait', 'c-offer', 'c-list'].indexOf(state.screen) < 0) return;
     rpc('vg_request_get', { p_dev: devToken(), p_id: state.req.id }).then(function (r) {
-      if (!r) return;
-      if (r.status === 'taken' && r.driver) { showMatch(r); return; }
-      var offers = r.offers || [];
-      var was = state.offers.map(function (o) { return o.id; }).join(',');
-      state.offers = offers;
-      if (offers.length && state.screen === 'c-wait') { go('c-offer'); chime(); return; }
-      if (offers.length && state.screen === 'c-offer' && offers.map(function (o) { return o.id; }).join(',') !== was) render();
-      if (state.screen === 'c-list' && offers.map(function (o) { return o.id; }).join(',') !== was) render();
+      applyRequest(r, { fromVisible: !!fromVisible });
     }).catch(function () {});
   }
   function openList() {
     state.waitExpired = true;
-    rpc('vg_list_drivers', { p_city: getCity(), p_tonnage: state.tons }).then(function (a) {
+    persistActive();
+    rpc('vg_list_drivers', { p_city: getCity() || (state.req && state.req.city) || '', p_tonnage: state.tons || (state.req && state.req.tonnage_kg) || 0 }).then(function (a) {
       state.list = a || [];
-      if (state.screen === 'c-match') return;
+      if (state.screen === 'c-match' || state.role !== 'client') { renderBanner(); return; }
       go('c-list');
-    }).catch(function (e) { state.err = e.message; state.list = []; if (state.screen !== 'c-match') go('c-list', false); });
+    }).catch(function (e) {
+      state.err = e.message; state.list = [];
+      if (state.screen !== 'c-match' && state.role === 'client') go('c-list', false);
+    });
   }
   function decideOffer(id, accept) {
     unlockAudio();
@@ -954,16 +1188,54 @@
   $('sharebtn').addEventListener('click', openShare);
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    var hadSW = !!navigator.serviceWorker.controller;
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' }).then(function (r) { if (r.update) r.update(); }).catch(function () {});
+      navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+        if (reg.update) reg.update();
+        function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
+        if (reg.waiting && hadSW) showUpd();
+        reg.addEventListener('updatefound', function () {
+          var w = reg.installing; if (!w) return;
+          w.addEventListener('statechange', function () {
+            if (w.state === 'installed' && (navigator.serviceWorker.controller || hadSW)) showUpd();
+          });
+        });
+        $('updgo').addEventListener('click', function () {
+          if (reg.waiting) {
+            navigator.serviceWorker.addEventListener('controllerchange', function () { location.reload(); }, { once: true });
+            reg.waiting.postMessage('skip');
+          } else location.reload();
+        });
+      }).catch(function () {});
+    });
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (hadSW) { var b = $('updbar'); if (b) b.hidden = false; }
+    });
+    navigator.serviceWorker.addEventListener('message', function (ev) {
+      if (ev.data && ev.data.type === 'vg-push-click') {
+        if (state.req) openActiveRequest(true);
+      }
     });
   }
+
+  if ($('reqban')) $('reqban').addEventListener('click', function () { unlockAudio(); openActiveRequest(true); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible') return;
+    if (state.req && state.req.id) pollRequest(true);
+    if (state.role === 'driver' && state.me) loadFeed();
+  });
 
   showInstallUi();
   var chip = $('citybtn'); if (getCity()) chip.textContent = getCity();
   ensureCity(function () {
-    if (state.role) setRole(state.role, false);
-    else { go('role', false); }
+    restoreActive().then(function () {
+      if (state.role) setRole(state.role, false);
+      else { go('role', false); renderBanner(); }
+      startReqPoll();
+    }).catch(function () {
+      if (state.role) setRole(state.role, false);
+      else go('role', false);
+    });
   });
   feedTimer = setInterval(function () { if (state.role === 'driver' && state.me && document.visibilityState !== 'hidden') loadFeed(); }, 4000);
 })();

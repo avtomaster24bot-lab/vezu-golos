@@ -6,5 +6,8 @@ window.VG_CFG = {
   VEZU: 'https://avtomaster24bot-lab.github.io/vezu/',
   PHOTO_FN: 'https://sfgrwquitlnzlkyzashb.supabase.co/functions/v1/vg-photo',
   CONSENT: 'vg_driver_v1',
-  WAIT_SEC: 180
+  WAIT_SEC: 180,
+  PUSH_FN: 'https://sfgrwquitlnzlkyzashb.supabase.co/functions/v1/vg-push',
+  VAPID_PUBLIC: 'BMSscuonlsOpZ7vugCp7hPztw7oN60zlLuwN30aNgzBXxD-_iuIb-iDdIdqwsMkILvk_rBxb-4xzoe4wWea8RXQ'
 };
+
