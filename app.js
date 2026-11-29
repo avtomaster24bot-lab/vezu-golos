@@ -214,6 +214,15 @@
     });
   }
 
+  var APP_VER = 'v25';
+  (function () {
+    var el = document.getElementById('vgver'); if (!el) return;
+    el.textContent = 'версия ' + APP_VER;
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+      var m = /v(\d+)/.exec(navigator.serviceWorker.controller.scriptURL || '');
+      if (m && 'v' + m[1] !== APP_VER) el.textContent += ' (SW v' + m[1] + ', нажмите «Обновить»)';
+    }
+  })();
   /* ---------- голос ---------- */
   var muted = !!ls('vg-muted'), unlocked = false, voice = null, rec = null, listenOn = false;
   function pickVoice() {
@@ -251,48 +260,76 @@
     var q = deferredSay; deferredSay = [];
     setTimeout(function () { if (!prioOn) speak(q[q.length - 1].text, q[q.length - 1].force); }, 250);
   }
+  /* Длинный текст режем на фразы: Chrome (особенно Android) обрывает или молча теряет
+     одну длинную реплику, а несколько коротких подряд читает надёжно. */
+  function speechChunks(text) {
+    var parts = String(text).match(/[^.!?]+[.!?]*/g) || [String(text)];
+    var out = [], cur = '';
+    parts.forEach(function (p) {
+      p = p.trim(); if (!p) return;
+      if (cur && (cur + ' ' + p).length > 160) { out.push(cur); cur = p; } else cur = cur ? cur + ' ' + p : p;
+    });
+    if (cur) out.push(cur);
+    return out.length ? out : [String(text)];
+  }
+  function ruVoice() {
+    if (!voice) pickVoice();
+    return voice && /^ru/i.test(voice.lang || '') ? voice : null;
+  }
+  /* Голос. По нажатию пользователя (жест) — cancel() и speak() синхронно, без таймеров и очередей:
+     Chrome на Android разрешает речь надёжно только прямо в обработчике касания.
+     Фоновые фразы (опросы, новые заявки) во время прочтения заявки ждут его конца. */
   function speak(text, force, opts) {
     opts = opts || {};
-    if (!text || (muted && !force)) return;
-    if (!tabOpen()) return;
-    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+    if (!text || (muted && !force)) return false;
+    if (!tabOpen()) return false;
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return false;
+    var gesture = inGesture();
     if (prioOn && !opts.prio) {
       if (state.screen !== 'c-confirm') endPrio(null, true);
-      else if (!inGesture()) { deferredSay.push({ text: text, force: force }); if (deferredSay.length > 3) deferredSay.shift(); return; }
+      else if (!gesture) { deferredSay.push({ text: text, force: force }); if (deferredSay.length > 3) deferredSay.shift(); return false; }
     }
-    if (!voice) pickVoice();
     var gen = ++spGen;
     prioOn = !!opts.prio; clearTimeout(prioTimer);
     if (prioOn) prioTimer = setTimeout(function () { endPrio(gen); }, 4000 + String(text).length * 110);
     var busy = false;
-    try { busy = speechSynthesis.speaking || speechSynthesis.pending; speechSynthesis.cancel(); } catch (e) {}
-    var started = false;
+    try { busy = speechSynthesis.speaking || speechSynthesis.pending; } catch (e) {}
+    try { if (busy) speechSynthesis.cancel(); } catch (e) {}
+    var chunks = speechChunks(text), started = false;
     function say(retry) {
       if (gen !== spGen) return; /* уже сказали что-то новее — старую фразу не произносим */
-      var u = new SpeechSynthesisUtterance(text);
-      u.lang = 'ru-RU'; u.rate = 1.02; u.pitch = 0.9;
-      if (voice) u.voice = voice;
-      u.onstart = function () { started = true; };
-      u.onend = u.onerror = function () { if (opts.prio && gen === spGen) endPrio(gen); };
+      var v = ruVoice();
       try { if (speechSynthesis.paused) speechSynthesis.resume(); } catch (e) {}
-      try { speechSynthesis.speak(u); } catch (e) {}
-      /* Chrome на Android иногда молча теряет фразу после cancel() — один повтор */
-      if (!retry && opts.prio) setTimeout(function () {
+      chunks.forEach(function (t, i) {
+        var u = new SpeechSynthesisUtterance(t);
+        u.lang = 'ru-RU'; u.rate = 1.02; u.pitch = 0.9;
+        if (v) u.voice = v;
+        u.onstart = function () { started = true; };
+        if (i === chunks.length - 1) u.onend = function () { if (opts.prio && gen === spGen) endPrio(gen); };
+        try { speechSynthesis.speak(u); } catch (e) {}
+      });
+      window.__vgSpoke = (window.__vgSpoke || 0) + 1;
+      /* Chrome на Android иногда молча теряет фразу сразу после cancel() — один повтор */
+      if (!retry) setTimeout(function () {
         if (gen !== spGen || started) return;
-        var sp = false; try { sp = speechSynthesis.speaking || speechSynthesis.pending; } catch (e) {}
-        if (!sp) say(true);
-      }, 1500);
+        var sp = false; try { sp = speechSynthesis.speaking; } catch (e) {}
+        if (!sp) { try { speechSynthesis.cancel(); } catch (e) {} say(true); }
+      }, 900);
     }
-    /* Chrome на Android теряет фразу, если speak() сразу после cancel() */
-    if (busy) setTimeout(function () { say(false); }, 120); else say(false);
+    /* Касание: строго синхронно. Фон: если что-то звучало, даём движку 120 мс после cancel(). */
+    if (gesture || !busy) say(false); else setTimeout(function () { say(false); }, 120);
+    return true;
   }
   /* Разрешение браузера на звук даёт любое касание экрана. После перезагрузки до касания голос
      может быть заблокирован — тогда во всплывающей карточке есть кнопка «Озвучить». */
   var speechPrimed = false;
-  function primeSpeech() {
+  function primeSpeech(ev) {
     if (speechPrimed || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
     speechPrimed = true;
-    try { speechSynthesis.resume(); } catch (e) {}
+    try { if (speechSynthesis.paused) speechSynthesis.resume(); } catch (e) {}
+    /* Касание кнопки само что-то скажет — пустая фраза перед ней на Android глушит настоящую */
+    var t = ev && ev.target && ev.target.closest ? ev.target.closest('button, a, input, label, select, textarea') : null;
+    if (t) return;
     try {
       if (!speechSynthesis.speaking && !speechSynthesis.pending) {
         var u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'ru-RU'; speechSynthesis.speak(u);
@@ -1071,7 +1108,7 @@
         }).join('') + '</div>' +
         (routeEst() ? '<div class="rt-estbox" id="rt-estbox"><p>По маршруту <b>' + esc(VGRoute.fmtKm(state.route.km)) + '</b> — примерно <b>' + esc(priceFmt(routeEst())) + '</b></p>' +
           (state.price !== routeEst() ? '<button type="button" class="btn btn-card" id="rt-useest">Поставить ' + esc(priceFmt(routeEst())) + '</button>' : '<p class="fine">Ваша цена совпадает с примерной</p>') + '</div>' : '') +
-        '<button type="button" class="btn btn-card" id="sayreq">🔊 Прослушать заявку</button>' +
+        '<button type="button" class="btn btn-say" id="sayreq" aria-label="Прослушать заявку голосом">🔊 Прослушать заявку</button>' +
         '<button type="button" class="btn btn-grad btn-xl" id="goconfirm">✅ Всё верно, отправить</button>' +
         '<button type="button" class="btn btn-glass" id="fixreq">✏️ Исправить</button>';
     } else if (state.screen === 'c-wait') {
@@ -1191,7 +1228,11 @@
     });
     var send = $('gosend'); if (send) send.addEventListener('click', goConfirm);
     var conf = $('goconfirm'); if (conf) conf.addEventListener('click', sendRequest);
-    var sayr = $('sayreq'); if (sayr) sayr.addEventListener('click', function () { unlocked = true; primeSpeech(); speak(confirmSay(), true, { prio: true }); });
+    var sayr = $('sayreq'); if (sayr) sayr.addEventListener('click', function () {
+      /* строго синхронно в обработчике касания — иначе Android Chrome не даст говорить */
+      unlocked = true; speechPrimed = true;
+      if (!speak(confirmSay(), true, { prio: true })) toast('Голос недоступен в этом браузере');
+    });
     var fix = $('fixreq'); if (fix) fix.addEventListener('click', function () { state.reviewing = true; go('c-phone'); });
     document.querySelectorAll('[data-fix]').forEach(function (b) {
       b.addEventListener('click', function () { state.reviewing = true; go(b.getAttribute('data-fix')); });
@@ -2412,7 +2453,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v24', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v25', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();

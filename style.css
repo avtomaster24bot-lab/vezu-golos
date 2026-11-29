@@ -220,3 +220,9 @@ h1 span{background:linear-gradient(90deg,var(--acc1),var(--acc2));-webkit-backgr
 .sub-card .fld-lab,.sub-until{margin:0}
 .sub-card .btn{margin:0}
 .pay-soon{margin:10px 0 0;color:var(--mut)}
+
+/* «Прослушать заявку» — заметная кнопка */
+.btn-say{background:#262a6b;border:2px solid var(--acc1);color:#fff;min-height:64px;font-size:21px;margin:0 0 12px;
+  position:relative;z-index:2;box-shadow:0 4px 14px rgba(124,107,255,.35);touch-action:manipulation}
+.btn-say:active{transform:scale(.98);background:#30357f}
+.vgver{display:block;text-align:center;color:var(--mut);font-size:12px;opacity:.7;margin-top:6px}
