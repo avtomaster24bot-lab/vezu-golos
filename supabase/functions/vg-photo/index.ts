@@ -43,14 +43,15 @@ Deno.serve(async (req) => {
   if (bytes.length < 800 || bytes.length > MAX) return json({ error: "bad_size" }, 400, h);
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-  const { data: drv, error } = await db.from("vg_drivers").select("id").eq("key_hash", await sha256hex(key)).maybeSingle();
+  const { data: drv, error } = await db.from("vg_drivers").select("id, mod_status").eq("key_hash", await sha256hex(key)).maybeSingle();
   if (error) { console.error("select", error); return json({ error: "db" }, 500, h); }
   if (!drv) return json({ error: "no_driver" }, 404, h);
 
-  const path = `${drv.id}/car.jpg`;
+  const approved = drv.mod_status === "approved";
+  const path = approved ? `${drv.id}/p-${Date.now()}.jpg` : `${drv.id}/car.jpg`;
   const { error: up } = await db.storage.from("vg_photos").upload(path, bytes, { contentType: "image/jpeg", upsert: true });
   if (up) { console.error("upload", up); return json({ error: "upload" }, 500, h); }
-  const { error: upd } = await db.from("vg_drivers").update({ photo_path: path, updated_at: new Date().toISOString() }).eq("id", drv.id);
-  if (upd) { console.error("update", upd); return json({ error: "db" }, 500, h); }
-  return json({ photo: path }, 200, h);
+  const { error: upd } = await db.rpc("vg_set_pending_photo", { p_key: key, p_path: path });
+  if (upd) { console.error("pending_photo", upd); return json({ error: "db" }, 500, h); }
+  return json({ photo: path, pending: approved }, 200, h);
 });

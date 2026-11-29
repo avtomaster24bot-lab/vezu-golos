@@ -1,0 +1,21 @@
+body.admin{min-height:100vh}
+.admin-app{max-width:920px;margin:0 auto;padding:16px 16px 80px}
+.admin-tabs{display:flex;gap:8px;margin:0 0 16px;flex-wrap:wrap}
+.admin-tabs .btn{min-height:48px;font-size:16px;margin:0;flex:1}
+.admin-card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;margin:0 0 14px}
+.admin-card h2{margin:0 0 8px;font-size:20px}
+.admin-meta{opacity:.85;margin:0 0 10px;font-size:15px;line-height:1.4}
+.admin-photo{width:100%;max-height:220px;object-fit:cover;border-radius:14px;margin:0 0 10px;background:#111}
+.badge{display:inline-block;border-radius:999px;padding:4px 10px;font-size:13px;font-weight:700;margin:0 6px 8px 0}
+.badge.pending{background:#3b2a12;border:1px solid #8a5a1a}
+.badge.approved{background:#14331f;border:1px solid #2f7a4a}
+.badge.rejected{background:#3b1d24;border:1px solid #6d2f3d}
+.admin-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.admin-actions .btn{margin:0;flex:1;min-width:140px;min-height:52px}
+.fld-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+@media (max-width:640px){.fld-row{grid-template-columns:1fr}}
+.admin-empty{opacity:.75;padding:24px 8px}
+.admin-status{margin:0 0 12px}
+.assign-row{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap}
+.assign-row select{flex:1;min-height:52px;border-radius:14px;background:#120f28;color:inherit;border:1px solid var(--line);padding:0 12px;font:inherit}
+.login-box{max-width:520px;margin:24px auto}

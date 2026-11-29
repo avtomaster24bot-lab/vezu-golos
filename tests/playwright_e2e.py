@@ -207,7 +207,7 @@ def register_driver(p):
         page.wait_for_selector("#cons")
         page.locator("#cons").check()
         page.locator("#gosave").click()
-        page.wait_for_function("() => document.body.innerText.indexOf('Заявки') >= 0 || document.body.innerText.indexOf('пока нет') >= 0 || document.body.innerText.indexOf('Ошибка') >= 0 || document.body.innerText.indexOf('работе') >= 0", timeout=20000)
+        page.wait_for_function("() => document.body.innerText.indexOf('Заявки') >= 0 || document.body.innerText.indexOf('пока нет') >= 0 || document.body.innerText.indexOf('проверке') >= 0 || document.body.innerText.indexOf('Ошибка') >= 0 || document.body.innerText.indexOf('работе') >= 0", timeout=20000)
         if "Ошибка" in page.locator("#app").inner_text() and "Заявки" not in page.inner_text("body"):
             raise SystemExit("driver save failed: " + page.locator("#app").inner_text()[:400])
     drv_key = page.evaluate("() => localStorage.getItem('vg-key') || ''")

@@ -159,6 +159,7 @@
     if (/need_reason/.test(m)) return 'Укажите короткую причину отмены';
     if (/bad_rating/.test(m)) return 'Поставьте оценку от 1 до 5';
     if (/forbidden/.test(m)) return 'Нельзя изменить эту заявку';
+    if (/not_approved/.test(m)) return 'Профиль ещё на проверке. Когда одобрим — можно брать заявки';
     if (/no_driver|need_photo/.test(m)) return 'Сначала закончите регистрацию и фото машины';
     if (/Failed to fetch|NetworkError|aborted/i.test(m)) return 'Нет связи, попробуйте ещё раз';
     return m || 'Ошибка';
@@ -444,12 +445,14 @@
             state.taken = w; go('d-taken', speakIt);
           } else {
             if (w && w.id) state.taken = w;
-            if (m && m.photo_path) go('d-feed', speakIt);
+            if (m && m.photo_path && m.mod_status && m.mod_status !== 'approved') go('d-pending', speakIt);
+            else if (m && m.photo_path) go('d-feed', speakIt);
             else go('d-start', speakIt);
           }
           maybeAskPush(false);
         }).catch(function () {
-          if (m && m.photo_path) go('d-feed', speakIt);
+          if (m && m.photo_path && m.mod_status && m.mod_status !== 'approved') go('d-pending', speakIt);
+          else if (m && m.photo_path) go('d-feed', speakIt);
           else go('d-start', speakIt);
         });
       }).catch(function () { go('d-start', speakIt); });
@@ -494,6 +497,9 @@
       'd-consent': 'Подтвердите согласие: телефон и фото машины будут показаны клиентам.',
       'd-profile': 'Ваш профиль. Телефон, фото машины, госномер, тоннаж и город. Можно исправить и сохранить.',
       'd-feed': 'Заявки вашего города. Как появится новая — скажу.',
+      'd-pending': (state.me && state.me.mod_status === 'rejected')
+        ? ('Нужно исправить профиль. ' + (state.me.mod_reason || 'Проверьте данные и фото, затем сохраните ещё раз.'))
+        : 'Профиль на проверке. Когда одобрим — появятся заявки.',
       'd-offer': state.pendingOffer ? ('Ждём ответа клиента на вашу цену, ' + priceSay(state.pendingOffer.price_tenge)) : 'Ждём ответа клиента.',
       'd-taken': workPrompt(false)
     };
@@ -856,6 +862,9 @@
       var prev = state.photoUrl || (state.me.photo_path ? photoUrl(state.me.photo_path) : '');
       h = '<h1>Мой <span>профиль</span></h1>' +
         (state.notice ? '<p class="notice" id="profsaved">' + esc(state.notice) + '</p>' : '') +
+        (state.me.mod_status === 'pending' ? '<p class="notice">Профиль на проверке</p>' : '') +
+        (state.me.mod_status === 'rejected' ? '<p class="notice">Нужно исправить: ' + esc(state.me.mod_reason || 'проверьте данные и фото') + '</p>' : '') +
+        (state.me.pending_review ? '<p class="notice">Изменения отправлены на проверку. Клиенты пока видят прежние данные.</p>' : '') +
         '<p class="lead rate-line">' + esc(rate) + '</p>' +
         '<label class="fld"><span>Телефон</span><input class="inp" id="phone" inputmode="tel" type="tel" placeholder="+7 7__ ___ __ __" value="' + esc(fmtPhone(state.phone || state.me.phone)) + '"></label>' +
         '<div class="phav" id="phav">' + (prev ? '<img src="' + esc(prev) + '" alt="">' : 'Фото пока нет') + '</div>' +
@@ -869,6 +878,13 @@
         '<button type="button" class="btn btn-glass" id="profcity">Сменить город</button>' +
         '<button type="button" class="btn btn-grad btn-xl" id="saveprof">Сохранить</button>' +
         '<button type="button" class="btn btn-glass" id="backprof">Назад</button>';
+    } else if (state.screen === 'd-pending') {
+      var rej = state.me && state.me.mod_status === 'rejected';
+      h = '<h1>' + (rej ? 'Нужно <span>исправить</span>' : 'Профиль <span>на проверке</span>') + '</h1>' +
+        '<p class="notice">' + esc(rej
+          ? ((state.me && state.me.mod_reason) || 'Проверьте данные и фото машины, затем сохраните ещё раз.')
+          : 'Карточка отправлена владельцу сайта. Когда одобрим — сюда придут заявки вашего города.') + '</p>' +
+        '<button type="button" class="btn btn-grad btn-xl" id="opengprof">Открыть профиль</button>';
     } else if (state.screen === 'd-feed') {
       h = '<h1>Заявки <span>сейчас</span></h1>' +
         (state.notice ? '<p class="notice" id="drv-notice">' + esc(state.notice) + '</p>' : '') +
@@ -917,6 +933,7 @@
     var bpr = $('backprof'); if (bpr) bpr.addEventListener('click', leaveProfile);
     var pcity = $('profcity'); if (pcity) pcity.addEventListener('click', function () { unlockAudio(); openCitySheet(); });
     var tofeed = $('tofeed'); if (tofeed) tofeed.addEventListener('click', function () { state.notice = ''; go('d-feed'); loadFeed(); });
+    var ogp = $('opengprof'); if (ogp) ogp.addEventListener('click', openDriverProfile);
     var cancel = $('cancelreq'); if (cancel) cancel.addEventListener('click', cancelRequest);
     var reb = $('rebroadcast'); if (reb) reb.addEventListener('click', rebroadcastRequest);
     var clore = $('closereq'); if (clore) clore.addEventListener('click', closeReopened);
@@ -1521,7 +1538,7 @@
       p_tonnage: state.tons, p_city: getCity(), p_consent: CFG.CONSENT || 'vg_driver_v1'
     }).then(function (m) {
       state.me = m;
-      if (!state.photo) { go('d-feed'); loadFeed(); return; }
+      if (!state.photo) { afterDriverSaved(state.me); return; }
       return fetch(CFG.PHOTO_FN, {
         method: 'POST',
         headers: { apikey: KEY, 'Content-Type': 'application/json' },
@@ -1529,16 +1546,47 @@
       }).then(function (r) {
         return r.json().then(function (j) {
           if (!r.ok) throw new Error(humanErr(j && j.error));
-          if (state.me) state.me.photo_path = j.photo;
-          go('d-feed'); loadFeed();
-          speak('Готово. Ждём заявки в вашем городе.');
+          return rpc('vg_me', { p_key: driverKey() }).then(function (me) {
+            state.me = me || state.me;
+            if (state.me && j.photo) state.me.photo_path = j.photo;
+            afterDriverSaved(state.me);
+          });
         });
       });
     }).catch(function (e) { state.err = e.message; render(); });
   }
 
+  function afterDriverSaved(me) {
+    state.me = me || state.me;
+    if (state.me && state.me.mod_status && state.me.mod_status !== 'approved') {
+      go('d-pending');
+      speak(state.me.mod_status === 'rejected'
+        ? ('Нужно исправить профиль. ' + (state.me.mod_reason || ''))
+        : 'Готово. Профиль на проверке. Когда одобрим — появятся заявки.');
+      return;
+    }
+    go('d-feed'); loadFeed();
+    speak('Готово. Ждём заявки в вашем городе.');
+  }
+  function afterProfileSaved(m) {
+    state.me = m || state.me;
+    var pending = state.me && (state.me.pending_review || (state.me.mod_status && state.me.mod_status !== 'approved'));
+    state.notice = pending ? 'Изменения отправлены на проверку' : 'Профиль сохранён';
+    toast(state.notice);
+    go('d-profile', false);
+    speak(state.notice);
+  }
   function loadFeed() {
     rpc('vg_driver_feed', { p_key: driverKey() }).then(function (res) {
+      if (res && res.mod_status && res.mod_status !== 'approved') {
+        if (state.me) { state.me.mod_status = res.mod_status; state.me.mod_reason = res.mod_reason; }
+        if (state.screen === 'd-feed' || state.screen === 'd-offer') go('d-pending', false);
+        return;
+      }
+      if (state.screen === 'd-pending' && res && res.mod_status === 'approved') {
+        if (state.me) state.me.mod_status = 'approved';
+        go('d-feed'); speak('Профиль одобрен. Можно брать заявки.');
+      }
       var a = (res && res.feed) || (Array.isArray(res) ? res : []) || [];
       var dec = (res && res.decisions) || [];
       var already = state.feedGot;
@@ -1765,6 +1813,7 @@
   }
   function leaveProfile() {
     if (state.taken && (state.taken.status === 'taken' || state.taken.status === 'delivered')) go('d-taken');
+    else if (state.me && state.me.mod_status && state.me.mod_status !== 'approved') go('d-pending');
     else { go('d-feed'); loadFeed(); }
   }
   function saveDriverProfile() {
@@ -1782,7 +1831,7 @@
       p_tonnage: state.tons, p_city: getCity()
     }).then(function (m) {
       state.me = m;
-      if (!state.photo) { state.notice = 'Профиль сохранён'; toast('Профиль сохранён'); go('d-profile', false); speak('Профиль сохранён'); return; }
+      if (!state.photo) { afterProfileSaved(m); return; }
       return fetch(CFG.PHOTO_FN, {
         method: 'POST',
         headers: { apikey: KEY, 'Content-Type': 'application/json' },
@@ -1792,11 +1841,14 @@
           if (!r.ok) throw new Error(humanErr(j && j.error));
           if (state.me) state.me.photo_path = j.photo;
           state.photo = null;
-          state.photoUrl = photoUrl(j.photo);
-          state.notice = 'Профиль сохранён';
-          toast('Профиль сохранён');
-          go('d-profile', false);
-          speak('Профиль сохранён');
+          return rpc('vg_me', { p_key: driverKey() }).then(function (me) {
+            state.me = me || state.me;
+            if (state.me) {
+              state.me.photo_path = (state.me.pending && state.me.pending.photo_path) || j.photo || state.me.photo_path;
+            }
+            state.photoUrl = photoUrl((state.me && (state.me.pending && state.me.pending.photo_path)) || j.photo);
+            afterProfileSaved(state.me);
+          });
         });
       });
     }).catch(function (e) { state.err = e.message; render(); });

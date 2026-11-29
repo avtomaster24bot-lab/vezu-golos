@@ -52,6 +52,8 @@ const TITLES: Record<string, (p: Record<string, unknown>) => { title: string; bo
   delivered: () => ({ title: "ВЕЗУ Голос", body: "Водитель отметил доставку — подтвердите" }),
   done: () => ({ title: "ВЕЗУ Голос", body: "Клиент подтвердил: заявка выполнена" }),
   reopened: (p) => ({ title: "ВЕЗУ Голос", body: p.reason ? `Водитель отменил: ${p.reason}. Заявка снова открыта` : "Водитель отменил, заявка снова открыта" }),
+  mod_approved: () => ({ title: "ВЕЗУ Голос", body: "Ваш профиль одобрен. Можно брать заявки" }),
+  mod_rejected: (p) => ({ title: "ВЕЗУ Голос", body: p.reason ? `Нужно исправить профиль: ${p.reason}` : "Нужно исправить данные профиля" }),
 };
 
 function fmtPrice(n: unknown) {
