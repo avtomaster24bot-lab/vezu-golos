@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""390px E2E: persist request across role switch/reopen, list offers, push test."""
+"""390px E2E: persist request, in-work lifecycle, rating, driver-cancel reopen, push."""
 import os, json, re, urllib.request
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -32,6 +32,7 @@ def ls_init(extras=""):
         localStorage.setItem('vg-city', %s);
         localStorage.setItem('vg-city-prompted', '1');
         localStorage.setItem('vg-muted', '1');
+        localStorage.setItem('vg-push-asked', '1');
       }catch(e){}
     """ % json.dumps(json.dumps(CITY)) + extras
 
@@ -56,18 +57,21 @@ def goto(page, q=""):
 
 
 def close_overlays(page):
-    if page.locator(".sheet").count() and page.locator(".sheet #citygo").count():
-        page.locator(".sheet [data-close]").click()
-        page.wait_for_timeout(200)
-    if page.locator(".sheet #pushok").count():
-        page.locator(".sheet [data-close]").click()
-        page.wait_for_timeout(200)
+    for _ in range(3):
+        if page.locator(".sheet #pushok, .sheet #citygo, .sheet [data-close]").count():
+            if page.locator(".sheet [data-close]").count():
+                page.locator(".sheet [data-close]").first.click()
+                page.wait_for_timeout(200)
+            else:
+                break
+        else:
+            break
 
 
 def client_storage_extras(page):
     raw = page.evaluate("""() => {
       const o = {};
-      for (const k of ['vg-dev','vg-active-req','vg-client-phone','vg-role','vg-city','vg-city-prompted','vg-muted','vg-seen-offers']) {
+      for (const k of ['vg-dev','vg-active-req','vg-client-phone','vg-role','vg-city','vg-city-prompted','vg-muted','vg-seen-offers','vg-push-asked']) {
         o[k] = localStorage.getItem(k);
       }
       return o;
@@ -88,9 +92,10 @@ def open_driver(p, drv_key):
     goto(page)
     close_overlays(page)
     page.wait_for_timeout(800)
-    if page.locator("[data-role=driver]").count() and page.locator("[data-take-at], [data-counter], .empty").count() == 0:
+    if page.locator("[data-role=driver]").count() and page.locator("[data-take-at], [data-counter], .empty, #dodeliver, #cancelreq").count() == 0:
         page.locator("[data-role=driver]").click()
         page.wait_for_timeout(800)
+    close_overlays(page)
     return br, ctx, page
 
 
@@ -99,11 +104,11 @@ def fill_client_request(cli, *, cargo="мебель", price=10000, wait_q=""):
     close_overlays(cli)
     if cli.locator("[data-role=client]").count():
         cli.locator("[data-role=client]").click()
-    cli.wait_for_selector("[data-ton='3000']")
     close_overlays(cli)
-    # if an active request was restored, skip creating another
-    if cli.locator("[data-agree], [data-decline], .clock").count():
-        close_overlays(cli)
+    if cli.locator("[data-agree], [data-decline], .clock, #dodone, #dodeliver").count() and not cli.locator("[data-ton='3000']").count():
+        return
+    cli.wait_for_selector("[data-ton='3000']")
+    if cli.locator("#dodone, [data-star], .clock, [data-agree]").count() and "в работе" in cli.inner_text("body").lower():
         return
     cli.locator("[data-ton='3000']").click()
     cli.wait_for_selector("[data-cargo]")
@@ -164,7 +169,9 @@ def push_test_send():
 
 
 def driver_counter(drv, amount="12000"):
+    close_overlays(drv)
     drv.wait_for_selector("[data-counter]", timeout=20000)
+    close_overlays(drv)
     drv.locator("[data-counter]").first.click()
     drv.wait_for_selector("#ctrp")
     drv.fill("#ctrp", amount)
@@ -172,19 +179,17 @@ def driver_counter(drv, amount="12000"):
     drv.wait_for_function("() => !document.querySelector('.sheet') && document.body.innerText.indexOf('Ждём ответа') >= 0", timeout=15000)
 
 
-def main():
-    shots = []
-    with sync_playwright() as p:
-        # register driver
-        br, ctx, page = launch(p)
-        goto(page)
-        page.wait_for_selector("[data-role=driver]")
-        close_overlays(page)
-        page.locator("[data-role=driver]").click()
-        page.wait_for_selector("#dreg, [data-take-at], [data-counter], .empty", timeout=20000)
-        close_overlays(page)
-        if page.locator("#dreg").count():
-            page.locator("#dreg").click()
+def register_driver(p):
+    br, ctx, page = launch(p)
+    goto(page)
+    page.wait_for_selector("[data-role=driver]")
+    close_overlays(page)
+    page.locator("[data-role=driver]").click()
+    page.wait_for_selector("#dreg, [data-take-at], [data-counter], .empty, #dodeliver", timeout=20000)
+    close_overlays(page)
+    if page.locator("#dreg").count():
+        page.locator("#dreg").click()
+    if page.locator("#phone").count():
         page.wait_for_selector("#phone", timeout=15000)
         page.fill("#phone", DRV_PHONE)
         page.locator("#gonext").click()
@@ -199,17 +204,22 @@ def main():
         page.wait_for_selector("#cons")
         page.locator("#cons").check()
         page.locator("#gosave").click()
-        page.wait_for_function("() => document.body.innerText.indexOf('Заявки') >= 0 || document.body.innerText.indexOf('пока нет') >= 0 || document.body.innerText.indexOf('Ошибка') >= 0", timeout=20000)
+        page.wait_for_function("() => document.body.innerText.indexOf('Заявки') >= 0 || document.body.innerText.indexOf('пока нет') >= 0 || document.body.innerText.indexOf('Ошибка') >= 0 || document.body.innerText.indexOf('работе') >= 0", timeout=20000)
         if "Ошибка" in page.locator("#app").inner_text() and "Заявки" not in page.inner_text("body"):
             raise SystemExit("driver save failed: " + page.locator("#app").inner_text()[:400])
-        drv_key = page.evaluate("() => localStorage.getItem('vg-key') || ''")
-        ctx.close(); br.close()
+    drv_key = page.evaluate("() => localStorage.getItem('vg-key') || ''")
+    ctx.close(); br.close()
+    return drv_key
 
-        # ----- A: create → switch to driver → other context counters → banner → back to offer -----
+
+def main():
+    shots = []
+    with sync_playwright() as p:
+        drv_key = register_driver(p)
+
         brC, ctxC, cli = launch(p)
         fill_client_request(cli, cargo="мебель", price=10000)
         close_overlays(cli)
-        # persist client token + subscribe a test push endpoint
         dev = cli.evaluate("() => { try { return JSON.parse(localStorage.getItem('vg-dev')||'null'); } catch(e){ return null; } }")
         if not dev:
             raise SystemExit("missing vg-dev after create")
@@ -228,26 +238,68 @@ def main():
         if not (pres and pres.get("ok") and pres.get("signed") and pres.get("test")):
             raise SystemExit("push test_send failed: " + str(pres))
 
+        # role switch + banner + offer
         cli.locator("#sw-drv").click()
         cli.wait_for_timeout(800)
         close_overlays(cli)
         brD, ctxD, drv = open_driver(p, drv_key)
         driver_counter(drv, "12000")
-
         cli.wait_for_function("() => { const b=document.getElementById('reqban'); return b && !b.hidden && b.innerText.indexOf('предложен') >= 0; }", timeout=20000)
         shots.append(shot(cli, "banner-on-driver"))
-        ban = cli.locator("#reqban").inner_text()
-        if "1 предложен" not in ban and "предложение" not in ban:
-            raise SystemExit("banner text unexpected: " + ban)
-
         cli.locator("#sw-cli").click()
         cli.wait_for_function("() => document.body.innerText.indexOf('предлагает') >= 0 && document.querySelector('[data-agree]')", timeout=20000)
         shots.append(shot(cli, "offer-after-role-switch"))
-        extras = client_storage_extras(cli)
+        cli.locator("[data-agree]").first.click()
+        cli.wait_for_function("() => document.body.innerText.indexOf('работе') >= 0 || document.body.innerText.indexOf('Позвонить') >= 0", timeout=20000)
+        drv.wait_for_function("() => document.body.innerText.indexOf('работе') >= 0 || document.body.innerText.indexOf('Позвонить') >= 0", timeout=20000)
+        shots.append(shot(cli, "in-work-client"))
+        print("PATH_MATCH_OK")
+
+        # deliver → confirm → rate
+        close_overlays(drv)
+        drv.locator("#dodeliver").click()
+        drv.wait_for_function("() => document.body.innerText.indexOf('подтвержд') >= 0", timeout=15000)
+        cli.wait_for_function("() => document.body.innerText.indexOf('подтвердите') >= 0 || document.querySelector('#dodone')", timeout=20000)
+        shots.append(shot(cli, "confirm-delivery"))
+        cli.locator("#dodone").click()
+        cli.wait_for_selector("[data-star='5']", timeout=15000)
+        cli.locator("[data-star='5']").click()
+        cli.wait_for_function("() => document.body.innerText.indexOf('Ваша оценка') >= 0 || document.body.innerText.indexOf('выполнена') >= 0", timeout=15000)
+        drv.wait_for_function("() => document.body.innerText.indexOf('выполнена') >= 0 || document.body.innerText.indexOf('подтвердил') >= 0", timeout=20000)
+        shots.append(shot(cli, "done-rated"))
+        print("PATH_DONE_RATED_OK")
         ctxD.close(); brD.close()
         ctxC.close(); brC.close()
 
-        # ----- B: close tab / reopen → offer still there -----
+        # driver cancel reopens
+        brC, ctxC, cli = launch(p)
+        fill_client_request(cli, cargo="мебель", price=10000)
+        brD, ctxD, drv = open_driver(p, drv_key)
+        close_overlays(drv)
+        drv.wait_for_selector("[data-take-at]", timeout=20000)
+        drv.locator("[data-take-at]").first.click()
+        drv.wait_for_function("() => document.body.innerText.indexOf('работе') >= 0 || document.body.innerText.indexOf('Позвонить') >= 0", timeout=15000)
+        cli.wait_for_function("() => document.body.innerText.indexOf('работе') >= 0 || document.body.innerText.indexOf('Позвонить') >= 0", timeout=20000)
+        close_overlays(drv)
+        drv.locator("#cancelreq").click()
+        drv.wait_for_selector("#cancreason")
+        drv.fill("#cancreason", "Не успеваю")
+        drv.locator("#cancok").click()
+        drv.wait_for_function("() => document.body.innerText.indexOf('Заявки') >= 0 || document.body.innerText.indexOf('открыта') >= 0", timeout=15000)
+        cli.wait_for_function("() => document.body.innerText.indexOf('Ищем') >= 0 || document.body.innerText.indexOf('открыта') >= 0 || document.querySelector('.clock') || document.body.innerText.indexOf('машины') >= 0", timeout=20000)
+        print("PATH_DRIVER_CANCEL_REOPEN_OK")
+        ctxD.close(); brD.close()
+        ctxC.close(); brC.close()
+
+        # reopen after offer: new request, counter, close, reopen
+        brC, ctxC, cli = launch(p)
+        fill_client_request(cli, cargo="мебель", price=10000)
+        brD, ctxD, drv = open_driver(p, drv_key)
+        driver_counter(drv, "12000")
+        cli.wait_for_function("() => document.body.innerText.indexOf('предлагает') >= 0 || (document.getElementById('reqban') && document.getElementById('reqban').innerText.indexOf('предложен')>=0)", timeout=20000)
+        extras = client_storage_extras(cli)
+        ctxD.close(); brD.close()
+        ctxC.close(); brC.close()
         brC, ctxC, cli = launch(p, extras=extras)
         goto(cli)
         close_overlays(cli)
@@ -259,13 +311,16 @@ def main():
         print("PATH_REOPEN_OK")
         ctxC.close(); brC.close()
 
-        # ----- C: sit on fallback list → offer appears on top -----
+        # fallback list gets the offer
         brC, ctxC, cli = launch(p)
         fill_client_request(cli, cargo="мебель", price=10000, wait_q="?wait=5")
         cli.wait_for_function("() => document.body.innerText.indexOf('Все машины') >= 0 || document.body.innerText.indexOf('звоните напрямую') >= 0 || document.body.innerText.indexOf('пока нет') >= 0", timeout=20000)
         brD, ctxD, drv = open_driver(p, drv_key)
-        # may see two open requests; take the latest card
+        close_overlays(drv)
         drv.wait_for_selector("[data-counter]", timeout=20000)
+        # if in-work leftover, this would fail — previous cancel/reopen should have left an open offer, not in-work
+        if drv.locator("#dodeliver").count():
+            raise SystemExit("driver still in work during list test: " + drv.locator("#app").inner_text()[:400])
         drv.locator("[data-counter]").first.click()
         drv.wait_for_selector("#ctrp")
         drv.fill("#ctrp", "12000")

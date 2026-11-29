@@ -48,7 +48,10 @@ const TITLES: Record<string, (p: Record<string, unknown>) => { title: string; bo
   taken: () => ({ title: "ВЕЗУ Голос", body: "Ваша заявка принята. Водитель едет" }),
   agreed: () => ({ title: "ВЕЗУ Голос", body: "Клиент согласился" }),
   declined: (p) => ({ title: "ВЕЗУ Голос", body: p.request_status === "taken" || p.request_status === "cancelled" ? "Заявку уже закрыли" : "Клиент отказался" }),
-  cancelled: () => ({ title: "ВЕЗУ Голос", body: "Заявку отменили" }),
+  cancelled: (p) => ({ title: "ВЕЗУ Голос", body: p.by === "driver" ? "Водитель отменил заявку" : "Заявку отменили" }),
+  delivered: () => ({ title: "ВЕЗУ Голос", body: "Водитель отметил доставку — подтвердите" }),
+  done: () => ({ title: "ВЕЗУ Голос", body: "Клиент подтвердил: заявка выполнена" }),
+  reopened: (p) => ({ title: "ВЕЗУ Голос", body: p.reason ? `Водитель отменил: ${p.reason}` : "Водитель отменил, заявка снова открыта" }),
 };
 
 function fmtPrice(n: unknown) {

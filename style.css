@@ -124,3 +124,5 @@ h1 span{background:linear-gradient(90deg,var(--acc1),var(--acc2));-webkit-backgr
 .updgo{border:0;border-radius:12px;background:linear-gradient(90deg,var(--acc1),var(--acc2));color:#0b0b1f;
   font-weight:800;padding:8px 12px;cursor:pointer}
 .btn-warn{background:#3b1d24;border:1px solid #6d2f3d;min-height:56px;font-size:18px}
+.stars{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.stars .star{font-size:20px;min-height:52px;padding:10px 12px}
