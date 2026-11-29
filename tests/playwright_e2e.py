@@ -52,8 +52,17 @@ def launch(p, extras=""):
 
 
 def goto(page, q=""):
-    page.goto(BASE + q, wait_until="domcontentloaded")
-    page.wait_for_timeout(500)
+    url = BASE + q
+    last = None
+    for attempt in range(3):
+        try:
+            page.goto(url, wait_until="domcontentloaded")
+            page.wait_for_timeout(500)
+            return
+        except Exception as e:
+            last = e
+            page.wait_for_timeout(1000 * (attempt + 1))
+    raise last
 
 
 def close_overlays(page):
@@ -113,6 +122,9 @@ def fill_client_request(cli, *, cargo="мебель", price=10000, wait_q=""):
     cli.locator("[data-ton='3000']").click()
     cli.wait_for_selector("[data-cargo]")
     cli.locator("[data-cargo='%s']" % cargo).click()
+    cli.wait_for_selector("#rt-skip, #rt-next, #price, [data-price], [data-price-neg]", timeout=15000)
+    if cli.locator("#rt-skip").count() and not cli.locator("#price, [data-price], [data-price-neg]").count():
+        cli.locator("#rt-skip").click()
     cli.wait_for_selector("#price, [data-price], [data-price-neg]")
     if price is None:
         cli.locator("[data-price-neg]").click()
