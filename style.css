@@ -193,3 +193,24 @@ h1 span{background:linear-gradient(90deg,var(--acc1),var(--acc2));-webkit-backgr
 .mine-offers .card-mine{margin:8px 0 0;padding:12px}
 .mine-offers .card-mine p{margin:0 0 10px}
 .mine-offers .card-mine .btn{min-height:48px;font-size:16px;width:100%}
+
+/* Новая заявка: всплывающая карточка сверху */
+.vg-alert{position:fixed;left:50%;top:calc(10px + env(safe-area-inset-top));transform:translateX(-50%);z-index:70;
+  width:min(520px,calc(100% - 20px));background:#1c1648;border:2px solid var(--acc2);border-radius:22px;padding:14px 14px 12px;
+  box-shadow:0 14px 40px #000a;animation:vgAlertIn .28s ease-out}
+@keyframes vgAlertIn{from{transform:translate(-50%,-30px);opacity:0}to{transform:translate(-50%,0);opacity:1}}
+.vg-alert-h{display:flex;align-items:center;gap:8px;font-size:19px;margin:0 0 6px}
+.vg-alert-n{font-size:14px;color:var(--mut);font-weight:700}
+.vg-alert-x{margin-left:auto;background:transparent;border:1px solid var(--line);color:var(--txt);border-radius:12px;width:40px;height:40px;font-size:18px}
+.vg-alert-t{margin:0 0 4px;font-size:18px;font-weight:800}
+.vg-alert-r{margin:0 0 4px;font-size:15px;color:var(--mut)}
+.vg-alert-p{margin:0 0 10px;font-size:22px;font-weight:900}
+.vg-alert .btn{min-height:56px;font-size:16px;padding:12px 8px}
+.vg-alert-say{width:100%;margin:0 0 10px}
+.card-hl{border-color:var(--acc2);box-shadow:0 0 0 3px #ff8a5c55}
+/* Уведомления: Telegram / телефон */
+.alerts-strip,.alerts-prof{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:12px;margin:0 0 14px;display:grid;gap:10px}
+.alerts-strip p{margin:0;color:var(--mut);font-size:15px}
+.alerts-prof .fld-lab{margin:0}
+.alerts-prof .status{margin:0}
+.btn-link{background:none;border:0;color:var(--mut);text-decoration:underline;font-size:14px;padding:4px}

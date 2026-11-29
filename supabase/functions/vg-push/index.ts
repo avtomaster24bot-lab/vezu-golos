@@ -1,4 +1,4 @@
-// ВЕЗУ Голос: Web Push. Приватный VAPID-ключ только из Vault, в ответ не попадает.
+// ВЕЗУ Голос: Web Push + заявки в Telegram (@vezu_orders_bot). Приватный VAPID-ключ и токен бота только из Vault, в ответ не попадают.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
 
@@ -59,6 +59,76 @@ const TITLES: Record<string, (p: Record<string, unknown>) => { title: string; bo
 function fmtPrice(n: unknown) {
   if (n == null || n === "") return "";
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " ₸";
+}
+
+
+// ---------- Telegram: новая заявка водителям, которые сами включили «Получать заявки в Telegram» ----------
+let TGTOK = "", tgAt = 0;
+async function tgToken(client: ReturnType<typeof db>) {
+  if (!TGTOK || Date.now() - tgAt > 300_000) {
+    const { data, error } = await client.rpc("vz_tg_secrets");
+    if (error) throw new Error("tg_secrets");
+    TGTOK = String((data as Record<string, string> | null)?.vz_tg_bot_token || ""); tgAt = Date.now();
+  }
+  return TGTOK;
+}
+const escH = (s: unknown) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]!));
+function tonText(kg: unknown) {
+  const n = Number(kg) || 0;
+  if (!n) return "";
+  return n < 1000 ? `до ${n} кг` : `до ${String(n / 1000).replace(".", ",")} т`;
+}
+export function tgRequestText(r: Record<string, unknown>) {
+  const lines = ["🚚 <b>Новая заявка · ВЕЗУ Голос</b>"];
+  if (r.city) lines.push("🏙 " + escH(r.city));
+  const t = tonText(r.tonnage_kg); if (t) lines.push("⚖️ " + t);
+  if (r.cargo) lines.push("📦 " + escH(r.cargo));
+  const route = [r.from_addr, r.to_addr].filter(Boolean).map((x) => escH(String(x).slice(0, 80))).join(" → ");
+  if (route) lines.push("📍 " + route);
+  if (r.route_km != null && r.route_km !== "") lines.push("🛣 ≈ " + Math.round(Number(r.route_km)) + " км");
+  lines.push("💰 " + (r.price_tenge != null && r.price_tenge !== "" ? "Цена клиента: " + fmtPrice(r.price_tenge) : "Цена договорная"));
+  lines.push("", "Телефон клиента откроется, когда клиент выберет вас. Откликнуться — в приложении:");
+  return lines.join("\n");
+}
+export function tgRequestPayload(chat: number | string, r: Record<string, unknown>) {
+  return {
+    chat_id: chat,
+    parse_mode: "HTML",
+    text: tgRequestText(r),
+    disable_web_page_preview: true,
+    reply_markup: { inline_keyboard: [
+      [{ text: "Открыть заявку", url: SITE + "?req=" + encodeURIComponent(String(r.id || "")) + "&role=driver" }],
+      [{ text: "🔕 Не присылать в Telegram", callback_data: "vgtg:off" }],
+    ] },
+  };
+}
+async function tgForJob(client: ReturnType<typeof db>, jobId: string) {
+  const { data, error } = await client.rpc("vg_internal_tg_targets", { p_job_id: jobId });
+  if (error) { console.error("tg_targets", error.message); return { n: 0, sent: 0 }; }
+  const d = (data || {}) as { request?: Record<string, unknown>; chats?: Array<{ driver_id: string; chat_id: number }> };
+  const chats = Array.isArray(d.chats) ? d.chats : [];
+  if (!chats.length || !d.request) return { n: 0, sent: 0 };
+  const tok = await tgToken(client);
+  if (!tok) return { n: chats.length, sent: 0 };
+  let sent = 0;
+  for (const c of chats) {
+    let res: Record<string, unknown> = {};
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(tgRequestPayload(c.chat_id, d.request)),
+      });
+      res = await r.json().catch(() => ({ ok: false, error_code: r.status }));
+    } catch (_) { res = { ok: false, error_code: 0 }; }
+    const okSend = !!res.ok;
+    if (okSend) sent++;
+    const code = Number(res.error_code || 0);
+    // 403 — водитель заблокировал бота; 400 chat not found — чата нет. Отвязываем, чтобы не слать снова.
+    const unbind = !okSend && (code === 403 || (code === 400 && /chat not found|user not found/i.test(String(res.description || ""))));
+    await client.rpc("vg_internal_tg_result", { p_driver: c.driver_id, p_request: String(d.request.id), p_result: okSend ? "ok" : ("err " + code), p_unbind: unbind });
+    if (!okSend) console.log("tg_send_fail", code);
+  }
+  return { n: chats.length, sent };
 }
 
 async function sendOne(sub: Sub, payload: Record<string, unknown>) {
@@ -126,6 +196,11 @@ Deno.serve(async (req) => {
     return json({ ok: r.ok, test: true, signed: true, event: "test", recipients: 1, sent: r.ok ? 1 : 0, failed: r.ok ? 0 : 1, status: r.status }, r.ok ? 200 : 502, h);
   }
 
+  if (body.tg_preview && hookOk) {
+    const r = (body.request || {}) as Record<string, unknown>;
+    return json({ ok: true, payload: tgRequestPayload(Number(body.chat_id || 0), r) }, 200, h);
+  }
+
   if (!drain && !hookOk) return json({ error: "forbidden" }, 403, h);
 
   const { data: jobs, error: je } = await client.rpc("vg_internal_claim_jobs", { p_limit: 20 });
@@ -145,17 +220,22 @@ Deno.serve(async (req) => {
     recipients += arr.length;
     const msgFn = TITLES[kind] || TITLES.new_request;
     const msg = msgFn({ ...payloadIn, price: fmtPrice(payloadIn.price_tenge ?? reqRow.agreed_price), request_status: payloadIn.request_status });
-    const payload = { title: msg.title, body: msg.body, url: SITE, kind, request_id: job.request_id };
+    const url = kind === "new_request" && job.request_id ? SITE + "?req=" + job.request_id + "&role=driver" : SITE;
+    const payload = { title: msg.title, body: msg.body, url, kind, request_id: job.request_id };
     const results = [];
     for (const sub of arr) {
       const r = await sendOne(sub, payload);
       results.push({ status: r.status, ok: r.ok, test: r.test || false });
       if (r.ok) sent++; else failed++;
     }
-    await client.rpc("vg_internal_mark_job", { p_id: id, p_result: { sent: results.filter((x) => x.ok).length, failed: results.filter((x) => !x.ok).length, n: arr.length } });
-    details.push({ id, kind, n: arr.length });
+    let tgRes = { n: 0, sent: 0 };
+    if (kind === "new_request") {
+      try { tgRes = await tgForJob(client, id); } catch (e) { console.error("tg", (e as Error).message); }
+    }
+    await client.rpc("vg_internal_mark_job", { p_id: id, p_result: { sent: results.filter((x) => x.ok).length, failed: results.filter((x) => !x.ok).length, n: arr.length, tg_n: tgRes.n, tg_sent: tgRes.sent } });
+    details.push({ id, kind, n: arr.length, tg: tgRes.n });
     console.log("push_job", kind, "n", arr.length);
   }
 
-  return json({ ok: true, drained: list.length, recipients, sent, failed, jobs: details.map((d) => ({ kind: (d as { kind: string }).kind, n: (d as { n: number }).n })) }, 200, h);
+  return json({ ok: true, drained: list.length, recipients, sent, failed, jobs: details.map((d) => ({ kind: (d as { kind: string }).kind, n: (d as { n: number }).n, tg: (d as { tg: number }).tg })) }, 200, h);
 });

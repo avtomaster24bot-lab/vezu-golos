@@ -1,5 +1,5 @@
 /* ВЕЗУ Голос: сеть в первую очередь, кэш — для офлайна start_url */
-var CACHE = 'vezu-golos-v17';
+var CACHE = 'vezu-golos-v18';
 var SHELL = ['./', 'index.html', 'privacy.html', 'style.css', 'app.js', 'config.js',
   'favicon.svg', 'manifest.webmanifest', 'vendor/qrcode.js', 'route.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-192.png', 'icons/maskable-512.png',
@@ -58,8 +58,10 @@ self.addEventListener('push', function (e) {
     body: body,
     icon: 'icons/icon-192.png',
     badge: 'icons/icon-192.png',
-    data: { url: url, kind: data.kind || '' },
-    vibrate: [120, 60, 120]
+    data: { url: url, kind: data.kind || '', request_id: data.request_id || '' },
+    tag: data.request_id ? ('vg-req-' + data.request_id) : undefined,
+    renotify: !!data.request_id,
+    vibrate: data.kind === 'new_request' ? [250, 120, 250, 120, 450] : [120, 60, 120]
   }));
 });
 self.addEventListener('notificationclick', function (e) {
@@ -68,7 +70,7 @@ self.addEventListener('notificationclick', function (e) {
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
     for (var i = 0; i < list.length; i++) {
       if (list[i].url.indexOf(self.registration.scope) === 0 && list[i].focus) {
-        try { list[i].postMessage({ type: 'vg-push-click', kind: (e.notification.data || {}).kind }); } catch (err) {}
+        try { list[i].postMessage({ type: 'vg-push-click', kind: (e.notification.data || {}).kind, request_id: (e.notification.data || {}).request_id }); } catch (err) {}
         return list[i].focus();
       }
     }

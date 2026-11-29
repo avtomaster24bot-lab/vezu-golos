@@ -23,6 +23,8 @@
   var IS_ANDROID = /Android/i.test(UA);
   var IS_IOS = /iPhone|iPad|iPod/i.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   var params = new URLSearchParams(location.search);
+  var FOCUS_REQ = /^[0-9a-f-]{36}$/i.test(params.get('req') || '') ? params.get('req') : '';
+  if (params.get('role') === 'driver') { try { localStorage.setItem('vg-role', JSON.stringify('driver')); } catch (e) {} }
   var WAIT = params.has('wait') || params.has('t') ? Math.max(3, Math.min(180, +(params.get('wait') || params.get('t') || 180))) : (CFG.WAIT_SEC || 180);
 
   function ls(k, v) {
@@ -33,7 +35,8 @@
   }
   var VG_KEEP = {
     'vg-key': 1, 'vg-dev': 1, 'vg-role': 1, 'vg-city': 1, 'vg-city-prompted': 1,
-    'vg-muted': 1, 'vg-installed': 1, 'vg-push-asked': 1, 'vg-client-phone': 1, 'vg-state-v1': 1
+    'vg-muted': 1, 'vg-installed': 1, 'vg-push-asked': 1, 'vg-client-phone': 1, 'vg-state-v1': 1,
+    'vg-feed-seen': 1, 'vg-alerts-hide': 1
   };
   function wipeJobLocal() {
     ls('vg-active-req', null);
@@ -169,11 +172,13 @@
     return null;
   }
   function reqSay(r) {
-    var parts = ['Новая заявка'];
-    if (r.tonnage_kg) parts.push(tonSay(r.tonnage_kg).replace(/^до /, ''));
+    var parts = [];
+    if (r.tonnage_kg) parts.push(tonSay(r.tonnage_kg));
     if (r.cargo) parts.push(r.cargo);
+    var rt = state && state.routes && state.routes[r.id];
+    if (rt && rt.km != null) { var km = Math.round(rt.km); parts.push(km + ' ' + plural(km, 'километр', 'километра', 'километров')); }
     parts.push(priceSay(r.price_tenge));
-    return parts.join('. ') + '.';
+    return 'Новая заявка: ' + parts.filter(Boolean).join(', ') + '.';
   }
   function tabOpen() { return document.visibilityState !== 'hidden'; }
   function humanErr(m) {
@@ -190,6 +195,8 @@
     if (/forbidden/.test(m)) return 'Нельзя изменить эту заявку';
     if (/not_approved/.test(m)) return 'Профиль ещё на проверке. Когда одобрим — можно брать заявки';
     if (/no_driver|need_photo/.test(m)) return 'Сначала закончите регистрацию и фото машины';
+    if (/rate_limited/.test(m)) return 'Слишком много попыток. Попробуйте через час';
+    if (/not_linked/.test(m)) return 'Сначала подключите Telegram кнопкой «Получать заявки в Telegram»';
     if (/Failed to fetch|NetworkError|aborted/i.test(m)) return 'Нет связи, попробуйте ещё раз';
     return m || 'Ошибка';
   }
@@ -232,12 +239,39 @@
     if (!text || (muted && !force)) return;
     if (!tabOpen()) return;
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
-    try { speechSynthesis.cancel(); } catch (e) {}
-    var u = new SpeechSynthesisUtterance(text);
-    u.lang = 'ru-RU'; u.rate = 1.02; u.pitch = 0.9;
-    if (voice) u.voice = voice;
-    try { speechSynthesis.speak(u); } catch (e) {}
+    if (!voice) pickVoice();
+    var busy = false;
+    try { busy = speechSynthesis.speaking || speechSynthesis.pending; speechSynthesis.cancel(); } catch (e) {}
+    function say() {
+      var u = new SpeechSynthesisUtterance(text);
+      u.lang = 'ru-RU'; u.rate = 1.02; u.pitch = 0.9;
+      if (voice) u.voice = voice;
+      try { speechSynthesis.resume(); } catch (e) {}
+      try { speechSynthesis.speak(u); } catch (e) {}
+    }
+    /* Chrome на Android теряет фразу, если speak() сразу после cancel() */
+    if (busy) setTimeout(say, 120); else say();
   }
+  /* Разрешение браузера на звук даёт любое касание экрана. После перезагрузки до касания голос
+     может быть заблокирован — тогда во всплывающей карточке есть кнопка «Озвучить». */
+  var speechPrimed = false;
+  function primeSpeech() {
+    if (speechPrimed || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+    speechPrimed = true;
+    try { speechSynthesis.resume(); } catch (e) {}
+    try {
+      if (!speechSynthesis.speaking && !speechSynthesis.pending) {
+        var u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'ru-RU'; speechSynthesis.speak(u);
+      }
+    } catch (e) {}
+  }
+  function speechAllowed() {
+    if (speechPrimed || unlocked) return true;
+    var ua = navigator.userActivation;
+    return !ua || !!ua.hasBeenActive;
+  }
+  document.addEventListener('pointerdown', primeSpeech, true);
+  document.addEventListener('keydown', primeSpeech, true);
   function chime() {
     if (!tabOpen()) return;
     try {
@@ -491,7 +525,7 @@
   }
 
   /* ---------- состояние и экраны ---------- */
-  var state = { role: ls('vg-role') || '', screen: 'role', me: null, req: null, tons: 0, cargo: '', phone: ls('vg-client-phone') || '', photo: null, plate: '', err: '', notice: '', tick: 0, left: 0, feed: [], match: null, list: [], offers: [], seenIds: {}, seenDecisions: {}, seenOffers: ls('vg-seen-offers') || {}, price: undefined, waitExpired: false, taken: null, pendingOffer: null, restored: false, route: null, routes: {} };
+  var state = { role: ls('vg-role') || '', screen: 'role', me: null, req: null, tons: 0, cargo: '', phone: ls('vg-client-phone') || '', photo: null, plate: '', err: '', notice: '', tick: 0, left: 0, feed: [], match: null, list: [], offers: [], seenIds: {}, seenDecisions: {}, seenOffers: ls('vg-seen-offers') || {}, price: undefined, waitExpired: false, taken: null, pendingOffer: null, restored: false, route: null, routes: {}, focusReq: FOCUS_REQ, tg: null, tgLink: null, pendingAlert: null };
   var tickTimer = 0, pollTimer = 0, feedTimer = 0, roleGen = 0;
 
   function isActiveWork(w) {
@@ -524,6 +558,7 @@
       rpc('vg_me', { p_key: driverKey() }).then(function (m) {
         if (gen !== roleGen || state.role !== 'driver') return;
         state.me = m;
+        if (m && m.photo_path) refreshTg(false);
         rpc('vg_driver_active', { p_key: driverKey() }).then(function (w) {
           if (gen !== roleGen || state.role !== 'driver') return;
           if (isActiveWork(w)) {
@@ -813,7 +848,7 @@
       }
       acts += '<button type="button" class="btn btn-card btn-xl" data-counter="' + esc(r.id) + '">💬 Своя цена</button>';
     }
-    return '<article class="card-drv"><h2>' + esc(tonLabel(r.tonnage_kg)) + '</h2><p>' + esc(lines.filter(Boolean).join(' · ')) + '</p>' + routeSlot(r.id) + acts + '</article>';
+    return '<article class="card-drv" id="rq-' + esc(r.id) + '"><h2>' + esc(tonLabel(r.tonnage_kg)) + '</h2><p>' + esc(lines.filter(Boolean).join(' · ')) + '</p>' + routeSlot(r.id) + acts + '</article>';
   }
   function isLivePendingOffer(r) {
     var off = r && r.my_offer;
@@ -1001,6 +1036,7 @@
         '<p class="fld-lab">Тоннаж</p>' + tonsHtml(state.tons || state.me.tonnage_kg) +
         '<p class="lead city-line">Город: <b>' + esc(getCity() || state.me.city || 'не выбран') + '</b></p>' +
         '<button type="button" class="btn btn-glass" id="profcity">Сменить город</button>' +
+        alertsProfile() +
         '<button type="button" class="btn btn-grad btn-xl" id="saveprof">Сохранить</button>' +
         '<button type="button" class="btn btn-glass" id="backprof">Назад</button>';
     } else if (state.screen === 'd-pending') {
@@ -1015,6 +1051,7 @@
       var mineFeed = feedMineList(state.feed);
       h = '<h1>Заявки <span>сейчас</span></h1>' +
         (state.notice ? '<p class="notice" id="drv-notice">' + esc(state.notice) + '</p>' : '') +
+        alertsStrip() +
         (openFeed.length ? openFeed.map(feedCard).join('') : (mineFeed.length ? '' : '<p class="empty">Пока заявок в вашем городе нет. Как появится — скажем голосом.</p>')) +
         mineOffersBlock(mineFeed);
     } else if (state.screen === 'd-offer' && state.pendingOffer) {
@@ -1038,6 +1075,8 @@
     if (useEst) useEst.addEventListener('click', function () { unlockAudio(); state.price = routeEst(); render(); speak('Цена ' + priceSay(state.price)); });
     if (window.VGRoute && (state.screen === 'd-feed' || state.screen === 'd-taken')) VGRoute.attach(app, function (id) { return state.routes[id]; });
     if (state.screen === 'c-wait') drawClock();
+    bindAlerts();
+    if (state.screen === 'd-feed' && state.focusReq) focusFeedReq();
     renderBanner();
   }
 
@@ -1258,8 +1297,11 @@
   }
   function startFeedPoll() {
     clearInterval(feedTimer);
+    var hiddenTick = 0;
     feedTimer = setInterval(function () {
-      if (state.role === 'driver' && state.me && tabOpen()) loadFeed();
+      if (state.role !== 'driver' || !state.me) return;
+      if (tabOpen()) { loadFeed(); return; }
+      if (++hiddenTick % 4 === 0) loadFeed(); /* свёрнуто: раз в ~16 с, если браузер не заморозил вкладку */
     }, 4000);
   }
   function resumeLive(opts) {
@@ -1786,6 +1828,200 @@
     go('d-profile', false);
     speak(state.notice);
   }
+
+  /* ---------- оповещения о новых заявках: голос, карточка, вибрация, Telegram ---------- */
+  var feedSeen = ls('vg-feed-seen');
+  var feedSeenFresh = !feedSeen || typeof feedSeen !== 'object';
+  if (feedSeenFresh) feedSeen = {};
+  function markFeedSeen(list) {
+    var now = Date.now(), cut = now - 26 * 3600 * 1000;
+    (list || []).forEach(function (r) { if (r && r.id && !feedSeen[r.id]) feedSeen[r.id] = now; });
+    Object.keys(feedSeen).forEach(function (k) { if (feedSeen[k] < cut) delete feedSeen[k]; });
+    feedSeenFresh = false;
+    ls('vg-feed-seen', feedSeen);
+  }
+  var baseTitle = document.title, titleTimer = 0;
+  function flashTitle(n) {
+    clearInterval(titleTimer);
+    var on = false;
+    titleTimer = setInterval(function () {
+      on = !on; document.title = on ? ('🔔 ' + (n > 1 ? n + ' новых заявки' : 'Новая заявка')) : baseTitle;
+    }, 1000);
+    setTimeout(resetTitle, 20000);
+  }
+  function resetTitle() { clearInterval(titleTimer); titleTimer = 0; document.title = baseTitle; }
+  function reqLine(r) {
+    var bits = [tonLabel(r.tonnage_kg)];
+    if (r.cargo) bits.push(r.cargo);
+    var rt = state.routes[r.id];
+    if (rt && rt.km != null && window.VGRoute) bits.push(VGRoute.fmtKm(rt.km));
+    return bits.filter(Boolean).join(' · ');
+  }
+  function closeReqAlert() {
+    var el = $('vg-alert'); if (el) el.remove();
+    resetTitle();
+  }
+  function showReqAlert(r, n, sayText, needTap) {
+    closeReqAlert();
+    var el = document.createElement('div');
+    el.id = 'vg-alert'; el.className = 'vg-alert'; el.setAttribute('role', 'alertdialog'); el.setAttribute('aria-live', 'assertive');
+    el.setAttribute('data-req', r.id);
+    var rt = state.routes[r.id];
+    var route = rt && rt.from && rt.to && (rt.from.addr || rt.to.addr) ? (rt.from.addr || 'точка А') + ' → ' + (rt.to.addr || 'точка Б') : '';
+    el.innerHTML = '<div class="vg-alert-h"><b>🔔 Новая заявка</b>' + (n > 1 ? '<span class="vg-alert-n">+' + (n - 1) + ' ещё</span>' : '') +
+      '<button type="button" class="vg-alert-x" data-al-x aria-label="Закрыть">✕</button></div>' +
+      '<p class="vg-alert-t">' + esc(reqLine(r)) + '</p>' +
+      (route ? '<p class="vg-alert-r">📍 ' + esc(route) + '</p>' : '') +
+      '<p class="vg-alert-p">' + esc(priceFmt(r.price_tenge)) + '</p>' +
+      (needTap ? '<button type="button" class="btn btn-card vg-alert-say" data-al-say>🔊 Озвучить</button>' : '') +
+      '<div class="row-btns">' +
+      (r.price_tenge != null ? '<button type="button" class="btn btn-grad" data-al-take>✅ Беру за ' + esc(priceFmt(r.price_tenge)).replace(/ /g, '\u00a0') + '</button>' : '<button type="button" class="btn btn-grad" data-al-view>Посмотреть</button>') +
+      '<button type="button" class="btn btn-card" data-al-counter>💬 Своя цена</button></div>';
+    document.body.appendChild(el);
+    el.querySelector('[data-al-x]').addEventListener('click', closeReqAlert);
+    var sayB = el.querySelector('[data-al-say]');
+    if (sayB) sayB.addEventListener('click', function () { unlocked = true; primeSpeech(); speak(sayText, true); sayB.remove(); });
+    var tk = el.querySelector('[data-al-take]');
+    if (tk) tk.addEventListener('click', function () { closeReqAlert(); takeReq(r.id, +r.price_tenge); });
+    var vw = el.querySelector('[data-al-view]');
+    if (vw) vw.addEventListener('click', function () { closeReqAlert(); state.focusReq = r.id; if (state.screen !== 'd-feed') go('d-feed', false); else focusFeedReq(); });
+    el.querySelector('[data-al-counter]').addEventListener('click', function () { closeReqAlert(); openCounter(r.id); });
+    clearTimeout(showReqAlert.t);
+    showReqAlert.t = setTimeout(function () { if ($('vg-alert') === el) closeReqAlert(); }, 45000);
+  }
+  function alertNewRequests(list) {
+    if (!list || !list.length) return;
+    var r = list[0], n = list.length;
+    var text = (n > 1 ? 'Новых заявок: ' + n + '. ' : '') + reqSay(r);
+    var canSpeak = !muted && speechAllowed();
+    try { if (navigator.vibrate) navigator.vibrate([250, 120, 250, 120, 450]); } catch (e) {}
+    chime();
+    showReqAlert(r, n, text, !muted && !canSpeak);
+    flashTitle(n);
+    if (canSpeak) setTimeout(function () { speak(text); }, 650);
+    window.__vgAlerts = (window.__vgAlerts || 0) + 1;
+  }
+  function localNotify(list) {
+    if (!list || !list.length || !('Notification' in window) || Notification.permission !== 'granted' || !navigator.serviceWorker) return;
+    var r = list[0];
+    navigator.serviceWorker.ready.then(function (reg) {
+      return reg.showNotification('ВЕЗУ Голос', {
+        body: 'Новая заявка: ' + reqLine(r) + ', ' + priceFmt(r.price_tenge),
+        icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'vg-req-' + r.id, renotify: true,
+        vibrate: [250, 120, 250], data: { url: SITE + '?req=' + r.id + '&role=driver', kind: 'new_request' }
+      });
+    }).catch(function () {});
+  }
+  function focusFeedReq() {
+    var id = state.focusReq; if (!id) return;
+    var card = document.getElementById('rq-' + id);
+    if (!card) { if (state.feedGot) state.focusReq = ''; return; }
+    state.focusReq = '';
+    card.classList.add('card-hl');
+    try { card.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { card.scrollIntoView(); }
+    setTimeout(function () { var c = document.getElementById('rq-' + id); if (c) c.classList.remove('card-hl'); }, 6000);
+  }
+
+  /* Telegram: водитель сам открывает бота по одноразовой ссылке — дальше заявки приходят туда. */
+  function refreshTg(announce, tries) {
+    if (state.role !== 'driver') return;
+    rpc('vg_tg_status', { p_key: driverKey() }).then(function (t) {
+      if (announce && t && !t.notify && (tries || 0) < 4) { setTimeout(function () { refreshTg(true, (tries || 0) + 1); }, 2500); }
+      var was = state.tg && state.tg.notify;
+      state.tg = t || { linked: false, notify: false };
+      if (announce && state.tg.notify && !was) {
+        state.tgWaiting = false;
+        toast('Telegram подключён: заявки придут туда');
+        speak('Готово. Заявки будут приходить в Телеграм.');
+      }
+      if (state.tg.notify) state.tgWaiting = false;
+      if (state.screen === 'd-feed' || state.screen === 'd-profile') render();
+    }).catch(function () {});
+  }
+  function tgLinkFresh() { return state.tgLink && Date.now() - state.tgLink.at < 20 * 60 * 1000; }
+  function prefetchTgLink() {
+    if (tgLinkFresh() || state.tgLinkBusy || state.role !== 'driver') return;
+    state.tgLinkBusy = true;
+    rpc('vg_tg_link_start', { p_key: driverKey(), p_dev: devToken() }).then(function (j) {
+      state.tgLinkBusy = false;
+      if (j && j.url) {
+        state.tgLink = { url: j.url, at: Date.now() };
+        document.querySelectorAll('[data-tg-link]').forEach(function (a) { a.setAttribute('href', j.url); });
+      }
+    }).catch(function () { state.tgLinkBusy = false; });
+  }
+  function pushOn() { return 'Notification' in window && Notification.permission === 'granted'; }
+  function pushPossible() { return 'Notification' in window && !!navigator.serviceWorker && Notification.permission !== 'denied'; }
+  function tgButton() {
+    return '<a class="btn btn-tg btn-xl" data-tg-link target="_blank" rel="noopener" href="' + esc(tgLinkFresh() ? state.tgLink.url : 'https://t.me/vezu_orders_bot') + '">✈️ Получать заявки в Telegram</a>';
+  }
+  function alertsStrip() {
+    if (!state.me || !state.me.photo_path) return '';
+    var tgOk = state.tg && state.tg.notify;
+    if (tgOk && (pushOn() || !pushPossible())) return '';
+    var hid = ls('vg-alerts-hide');
+    if (hid && Date.now() - hid < 3 * 24 * 3600 * 1000) return '';
+    var h = '<div class="alerts-strip" id="alerts-strip"><p>Чтобы заявки приходили, когда приложение свёрнуто или закрыто:</p>';
+    if (!tgOk) h += tgButton();
+    if (!pushOn() && pushPossible()) h += '<button type="button" class="btn btn-card" data-push-on>🔔 Уведомления на телефоне</button>';
+    h += '<button type="button" class="btn-link" data-alerts-hide>Не сейчас</button></div>';
+    return h;
+  }
+  function alertsProfile() {
+    var t = state.tg || {};
+    var h = '<div class="alerts-prof" id="alerts-prof"><p class="fld-lab">Заявки, когда приложение закрыто</p>';
+    if (t.notify) {
+      h += '<p class="status">✅ Заявки приходят в Telegram</p><button type="button" class="btn btn-glass" data-tg-off>Отключить Telegram</button>';
+    } else if (t.linked) {
+      h += '<p class="status">Telegram подключён, заявки выключены</p><button type="button" class="btn btn-tg" data-tg-on>✈️ Включить заявки в Telegram</button>';
+    } else {
+      h += tgButton();
+    }
+    if (pushOn()) h += '<p class="status">🔔 Уведомления на телефоне включены</p>';
+    else if (pushPossible()) h += '<button type="button" class="btn btn-card" data-push-on>🔔 Уведомления на телефоне</button>';
+    return h + '</div>';
+  }
+  function bindAlerts() {
+    var links = document.querySelectorAll('[data-tg-link]');
+    if (links.length) prefetchTgLink();
+    links.forEach(function (a) {
+      a.addEventListener('click', function (ev) {
+        unlockAudio();
+        state.tgWaiting = true;
+        if (!tgLinkFresh()) {
+          ev.preventDefault();
+          rpc('vg_tg_link_start', { p_key: driverKey(), p_dev: devToken() }).then(function (j) {
+            if (j && j.url) { state.tgLink = { url: j.url, at: Date.now() }; location.href = j.url; }
+          }).catch(function (e) { toast(humanErr(e.message)); });
+          return;
+        }
+        state.tgLink.at = 0; /* ссылка одноразовая: следующую возьмём новую */
+        setTimeout(prefetchTgLink, 3000);
+      });
+    });
+    document.querySelectorAll('[data-tg-off],[data-tg-on]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var on = b.hasAttribute('data-tg-on');
+        rpc('vg_tg_set', { p_key: driverKey(), p_on: on }).then(function (t) {
+          state.tg = t; toast(on ? 'Заявки в Telegram включены' : 'Заявки в Telegram отключены'); render();
+        }).catch(function (e) { toast(humanErr(e.message)); });
+      });
+    });
+    document.querySelectorAll('[data-push-on]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        unlockAudio();
+        if (!('Notification' in window)) return;
+        Notification.requestPermission().then(function (perm) {
+          if (perm === 'granted') { savePushSub(); toast('Уведомления включены'); }
+          else toast('Уведомления запрещены в настройках браузера');
+          render();
+        }).catch(function () {});
+      });
+    });
+    var hide = document.querySelector('[data-alerts-hide]');
+    if (hide) hide.addEventListener('click', function () { ls('vg-alerts-hide', Date.now()); render(); });
+  }
+
   function loadFeed() {
     rpc('vg_driver_feed', { p_key: driverKey(), p_dev: devToken() }).then(function (res) {
       if (res && res.mod_status && res.mod_status !== 'approved') {
@@ -1820,14 +2056,17 @@
           else if (state.screen === 'd-feed') { render(); chime(); speak('Клиент отказался'); }
         }
       });
+      /* Новые = ещё не показанные на ЭТОМ устройстве (хранится в localStorage), поэтому заявка,
+         пришедшая пока страница была свёрнута, заморожена или перезагружена, тоже озвучивается. */
       var newOnes = a.filter(function (r) {
-        var stamp = r.id + '@' + (r.created_at || '');
-        if (state.seenIds[stamp]) return false;
-        if (state.seenIds[r.id] === 1) { state.seenIds[stamp] = 1; return false; }
+        if (!r || !r.id || feedSeen[r.id]) return false;
+        if (r.my_offer) return false;
+        if (feedSeenFresh) return false;
+        if (r.created_at && Date.now() - Date.parse(r.created_at) > 3 * 3600 * 1000) return false;
         return true;
       });
-      a.forEach(function (r) { state.seenIds[r.id + '@' + (r.created_at || '')] = 1; });
-      var notify = already && newOnes.length && (state.screen === 'd-feed' || state.screen === 'd-offer');
+      markFeedSeen(a);
+      var notify = newOnes.length && ['d-feed', 'd-offer', 'd-profile'].indexOf(state.screen) >= 0;
       state.feed = a; state.feedGot = true;
       var work = res && res.work;
       var prev = state.taken;
@@ -1856,7 +2095,10 @@
         if (wasTakenScreen) go('d-feed', false);
       }
       if (state.screen === 'd-feed') render();
-      if (notify) { chime(); speak(reqSay(newOnes[0])); }
+      if (notify) {
+        if (tabOpen()) alertNewRequests(newOnes);
+        else { state.pendingAlert = newOnes; localNotify(newOnes); }
+      }
     }).catch(function () {});
   }
   function takeReq(id, price) {
@@ -1990,7 +2232,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v17', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v18', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
@@ -2010,6 +2252,12 @@
     });
     navigator.serviceWorker.addEventListener('message', function (ev) {
       if (ev.data && ev.data.type === 'vg-push-click') {
+        if (ev.data.kind === 'new_request' && state.role === 'driver') {
+          if (ev.data.request_id) state.focusReq = ev.data.request_id;
+          if (state.screen !== 'd-feed' && !isActiveWork(state.taken)) go('d-feed', false);
+          loadFeed();
+          return;
+        }
         if (state.req) openActiveRequest(true);
       }
     });
@@ -2028,6 +2276,7 @@
       state.photoUrl = m.photo_path ? photoUrl(m.photo_path) : '';
       state.notice = '';
       go('d-profile');
+      refreshTg(false);
     };
     rpc('vg_me', { p_key: driverKey() }).then(function (m) { open(m); }).catch(function () { go('d-start'); });
   }
@@ -2083,6 +2332,13 @@
   });
   function onForeground() {
     if (!tabOpen()) return;
+    try { if (window.speechSynthesis) { speechSynthesis.resume(); if (!voice) pickVoice(); } } catch (e) {}
+    resetTitle();
+    if (state.pendingAlert && state.pendingAlert.length && state.role === 'driver') {
+      var pend = state.pendingAlert; state.pendingAlert = null;
+      setTimeout(function () { alertNewRequests(pend); }, 300);
+    }
+    if (state.role === 'driver' && (state.tgWaiting || !state.tg)) refreshTg(!!state.tgWaiting);
     resumeLive({ poll: true, feed: true, fromVisible: true });
   }
   document.addEventListener('visibilitychange', onForeground);

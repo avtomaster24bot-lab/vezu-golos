@@ -2,7 +2,9 @@
 // 1) Вебхук Telegram (заголовок X-Telegram-Bot-Api-Secret-Token = vz_tg_webhook_secret):
 //    /start <токен из кабинета> — привязать чат к визитке;
 //    /start admin_<токен из админки> — привязать Telegram админа (30 мин);
-//    /stop — отключить водителя или админа (если чат совпал).
+//    /start vgsub_<токен> — водитель ВЕЗУ Голос включает заявки в Telegram (30 мин);
+//    /stop — отключить водителя или админа (если чат совпал), и заявки ВЕЗУ Голос.
+//    callback: vgtg:off / vgtg:on — выключить/включить заявки ВЕЗУ Голос в этом чате.
 //    callback: admin:ok:<card> / admin:no:<card> — только из чата админа.
 // 2) Уведомление (заголовок x-vz-notify = vz_tg_notify_secret):
 //    { order, tier } — заказы водителям;
@@ -202,6 +204,19 @@ async function onCallback(q: Record<string, any>) {
   const vg = data.match(/^vg:(ok|no|fix):([0-9a-f-]{36})$/);
   const m = data.match(/^admin:(ok|no):([0-9a-f-]{36})$/);
   const ack = (text: string) => tg("answerCallbackQuery", { callback_query_id: id, text, show_alert: true });
+  const vgtg = data.match(/^vgtg:(on|off)$/);
+  if (vgtg) {
+    const on = vgtg[1] === "on";
+    const { data: changed } = await db.rpc("vg_internal_tg_toggle", { p_chat: Number(chat), p_on: on });
+    if (!changed) { await ack("Этот Telegram не подключён к ВЕЗУ Голос. Включите в приложении: Профиль → «Получать заявки в Telegram»."); return; }
+    await ack(on ? "Заявки снова будут приходить сюда" : "Заявки в Telegram отключены");
+    await tg("sendMessage", {
+      chat_id: chat,
+      text: on ? "🔔 Заявки ВЕЗУ Голос снова приходят в этот чат." : "🔕 Заявки ВЕЗУ Голос больше не приходят в Telegram. Включить снова — кнопкой ниже или в приложении.",
+      reply_markup: { inline_keyboard: [[on ? { text: "🔕 Отключить", callback_data: "vgtg:off" } : { text: "🔔 Включить снова", callback_data: "vgtg:on" }], [{ text: "Открыть ВЕЗУ Голос", url: GOLOS + "?role=driver" }]] },
+    });
+    return;
+  }
   if (vg) {
     const { data: admin } = await db.rpc("vz_tg_admin_chat");
     if (!admin || Number(chat) !== Number(admin)) { await ack("Нет прав — это только для админа ВЕЗУ"); return; }
@@ -269,6 +284,20 @@ async function onUpdate(u: Record<string, any>) {
       return tg("sendMessage", { chat_id: chat, text: "Нет прав. Сначала подключите Telegram в админке ВЕЗУ Голос." });
     }
   }
+  const vgsub = text.match(/^\/start\s+vgsub_([a-f0-9]{32})$/i);
+  if (vgsub) {
+    const { data } = await db.rpc("vg_internal_tg_bind", { p_token: vgsub[1].toLowerCase(), p_chat: chat });
+    if (!data) return tg("sendMessage", { chat_id: chat, text: "Ссылка устарела. Откройте ВЕЗУ Голос → Профиль → «Получать заявки в Telegram» ещё раз (ссылка действует 30 минут).", reply_markup: { inline_keyboard: [[{ text: "Открыть ВЕЗУ Голос", url: GOLOS + "?role=driver" }]] } });
+    const d = data as { city?: string; tonnage_kg?: number; plate?: string };
+    const t = Number(d.tonnage_kg || 0);
+    const tons = t ? (t < 1000 ? `до ${t} кг` : `до ${String(t / 1000).replace(".", ",")} т`) : "";
+    return tg("sendMessage", {
+      chat_id: chat,
+      parse_mode: "HTML",
+      text: `✅ Готово! Новые заявки ВЕЗУ Голос будут приходить сюда${d.city ? ` — город <b>${esc(d.city)}</b>` : ""}${tons ? `, ${tons}` : ""}.\nСвои заявки сюда не приходят. Отключить — /stop или кнопкой.`,
+      reply_markup: { inline_keyboard: [[{ text: "Открыть ВЕЗУ Голос", url: GOLOS + "?role=driver" }], [{ text: "🔕 Отключить", callback_data: "vgtg:off" }]] },
+    });
+  }
   const adminStart = text.match(/^\/start\s+admin_([a-f0-9]{32})$/i);
   if (adminStart) {
     const { data } = await db.rpc("vz_tg_admin_bind", { p_token: adminStart[1].toLowerCase(), p_chat: chat });
@@ -284,6 +313,9 @@ async function onUpdate(u: Record<string, any>) {
   if (/^\/stop\b/i.test(text)) {
     const { data: adm } = await db.rpc("vz_tg_admin_unbind", { p_chat: chat });
     const { data } = await db.rpc("vz_tg_unbind_chat", { p_chat: chat });
+    let vgOff = false;
+    try { const r = await db.rpc("vg_internal_tg_toggle", { p_chat: chat, p_on: false }); vgOff = !!r.data; } catch (_) { /* ignore */ }
+    if (vgOff && !adm && !data) return tg("sendMessage", { chat_id: chat, text: "🔕 Заявки ВЕЗУ Голос больше не приходят в Telegram. Включить снова — в приложении: Профиль → «Получать заявки в Telegram».", reply_markup: { inline_keyboard: [[{ text: "🔔 Включить снова", callback_data: "vgtg:on" }]] } });
     if (adm) return tg("sendMessage", { chat_id: chat, text: "Telegram админа отключён. Заявки больше не будут приходить в этот чат. Подключить снова можно в админке." });
     return tg("sendMessage", { chat_id: chat, text: data ? "Уведомления отключены, ваш Telegram отвязан от визитки." : "Этот Telegram не был подключён к визитке." });
   }
