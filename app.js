@@ -492,7 +492,7 @@
 
   /* ---------- состояние и экраны ---------- */
   var state = { role: ls('vg-role') || '', screen: 'role', me: null, req: null, tons: 0, cargo: '', phone: ls('vg-client-phone') || '', photo: null, plate: '', err: '', notice: '', tick: 0, left: 0, feed: [], match: null, list: [], offers: [], seenIds: {}, seenDecisions: {}, seenOffers: ls('vg-seen-offers') || {}, price: undefined, waitExpired: false, taken: null, pendingOffer: null, restored: false, route: null, routes: {} };
-  var tickTimer = 0, pollTimer = 0, feedTimer = 0;
+  var tickTimer = 0, pollTimer = 0, feedTimer = 0, roleGen = 0;
 
   function isActiveWork(w) {
     return !!(w && w.id && (w.status === 'taken' || w.status === 'delivered') && !w.stale);
@@ -516,29 +516,36 @@
     }
   }
   function setRole(role, speakIt) {
+    var gen = ++roleGen;
     markRole(role);
     if (!getCity()) openCitySheet();
-    startReqPoll();
+    resumeLive({ poll: true, feed: role === 'driver', fromVisible: true });
     if (role === 'driver') {
       rpc('vg_me', { p_key: driverKey() }).then(function (m) {
+        if (gen !== roleGen || state.role !== 'driver') return;
         state.me = m;
         rpc('vg_driver_active', { p_key: driverKey() }).then(function (w) {
+          if (gen !== roleGen || state.role !== 'driver') return;
           if (isActiveWork(w)) {
             state.taken = w; go('d-taken', speakIt);
           } else {
             clearTaken();
             if (w && w.status === 'done') state.taken = w;
             if (m && m.photo_path && m.mod_status && m.mod_status !== 'approved') go('d-pending', speakIt);
-            else if (m && m.photo_path) go('d-feed', speakIt);
+            else if (m && m.photo_path) { go('d-feed', speakIt); loadFeed(); }
             else go('d-start', speakIt);
           }
           maybeAskPush(false);
         }).catch(function () {
+          if (gen !== roleGen || state.role !== 'driver') return;
           if (m && m.photo_path && m.mod_status && m.mod_status !== 'approved') go('d-pending', speakIt);
-          else if (m && m.photo_path) go('d-feed', speakIt);
+          else if (m && m.photo_path) { go('d-feed', speakIt); loadFeed(); }
           else go('d-start', speakIt);
         });
-      }).catch(function () { go('d-start', speakIt); });
+      }).catch(function () {
+        if (gen !== roleGen || state.role !== 'driver') return;
+        go('d-start', speakIt);
+      });
     } else if (hasStoredRequest()) {
       openActiveRequest(speakIt);
     } else go('c-tons', speakIt);
@@ -594,6 +601,7 @@
     render();
     var pb = $('profbtn');
     if (pb) pb.classList.toggle('on', state.role === 'driver' && screen === 'd-profile');
+    if (['c-wait', 'c-offer', 'c-list'].indexOf(screen) >= 0) startTick();
     if (doSpeak !== false) speak(currentPrompt());
   }
 
@@ -933,7 +941,7 @@
         '<button type="button" class="btn btn-glass" id="fixreq">✏️ Исправить</button>';
     } else if (state.screen === 'c-wait') {
       h = '<div class="search"><div class="radar" aria-hidden="true"></div>' +
-        '<div class="clock" id="clock">3:00</div><p class="status">Ищем машину…</p></div>' +
+        '<div class="clock" id="clock">' + esc(clockText()) + '</div><p class="status">Ищем машину…</p></div>' +
         '<button type="button" class="btn btn-warn" id="cancelreq">Отменить заявку</button>';
     } else if (state.screen === 'c-offer') {
       h = '<h1>Водитель <span>предлагает</span> цену</h1>' + offerCards(state.offers) +
@@ -1202,19 +1210,65 @@
       p_route: routePayload()
     }).then(function (r) {
       state.route = null; rtActive = 'from';
-      state.req = r; state.tick = Date.now(); state.left = WAIT; state.waitExpired = false; state.offers = []; state.match = null;
+      state.req = r; setTickFrom(r); state.left = waitLeft(); state.waitExpired = state.left <= 0; state.offers = []; state.match = null;
       persistActive();
       go('c-wait'); startWait();
       maybeAskPush(true);
     }).catch(function (e) { state.err = e.message; render(); });
   }
 
-  function drawClock() {
-    var el = $('clock'); if (!el) return;
-    var left = Math.max(0, WAIT - Math.floor((Date.now() - state.tick) / 1000));
-    state.left = left;
+  function createdTick(req) {
+    var t = req && req.created_at ? Date.parse(req.created_at) : 0;
+    return t && isFinite(t) ? t : 0;
+  }
+  function setTickFrom(req) {
+    var t = createdTick(req);
+    if (t) state.tick = t;
+    else if (!state.tick) state.tick = Date.now();
+    return state.tick;
+  }
+  function waitLeft() {
+    var start = state.tick || 0;
+    if (!start) return WAIT;
+    var left = WAIT - Math.floor((Date.now() - start) / 1000);
+    if (!isFinite(left)) return WAIT;
+    return Math.max(0, left);
+  }
+  function clockText(left) {
+    if (left == null) left = waitLeft();
     var m = Math.floor(left / 60), s = left % 60;
-    el.textContent = m + ':' + (s < 10 ? '0' : '') + s;
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+  function drawClock() {
+    var left = waitLeft();
+    state.left = left;
+    var el = $('clock');
+    if (el) el.textContent = clockText(left);
+    return left;
+  }
+  function onTick() {
+    var left = drawClock();
+    if (['c-wait', 'c-offer', 'c-list'].indexOf(state.screen) < 0) return;
+    if (left <= 0 && !state.waitExpired) openList();
+  }
+  function startTick() {
+    clearInterval(tickTimer);
+    tickTimer = setInterval(onTick, 250);
+    onTick();
+  }
+  function startFeedPoll() {
+    clearInterval(feedTimer);
+    feedTimer = setInterval(function () {
+      if (state.role === 'driver' && state.me && tabOpen()) loadFeed();
+    }, 4000);
+  }
+  function resumeLive(opts) {
+    opts = opts || {};
+    startTick();
+    startReqPoll();
+    startFeedPoll();
+    if (opts.poll !== false && state.req && state.req.id && tabOpen()) pollRequest(!!opts.fromVisible);
+    if (opts.feed && state.role === 'driver' && state.me && tabOpen()) loadFeed();
   }
 
   function hasStoredRequest() {
@@ -1285,6 +1339,10 @@
       }
     }
     state.req = Object.assign(state.req || {}, r);
+    if (r.status === 'open') {
+      setTickFrom(r);
+      if (waitLeft() > 0) state.waitExpired = false;
+    }
     if (r.tonnage_kg) state.tons = r.tonnage_kg;
     if (r.cargo != null && r.cargo !== undefined) state.cargo = r.cargo;
     if (r.price_tenge !== undefined) state.price = r.price_tenge;
@@ -1362,19 +1420,41 @@
       go('c-tons', false);
     }
   }
+  function previewClientRequest(speakIt) {
+    var r = state.req;
+    if (!r || !r.id) return;
+    setTickFrom(r);
+    if (!state.tick) state.tick = Date.now();
+    state.left = waitLeft();
+    if (state.left <= 0) state.waitExpired = true;
+    var st = r.status;
+    if (st === 'taken' || st === 'delivered' || st === 'done') {
+      if (state.screen !== 'c-match') go('c-match', speakIt);
+      return;
+    }
+    if (st === 'open' && (r.cancelled_by === 'driver' || r.wasWork) && state.screen !== 'c-reopen') {
+      go('c-reopen', speakIt);
+      return;
+    }
+    if (st !== 'open') return;
+    if (state.waitExpired) openList();
+    else if (state.offers && state.offers.length) go('c-offer', speakIt);
+    else go('c-wait', speakIt);
+  }
   function openActiveRequest(speakIt) {
     if (!state.req || !state.req.id) {
       var saved = ls('vg-active-req');
       if (!saved || !saved.id) { go('c-tons', speakIt); return; }
-      state.req = { id: saved.id };
-      state.tick = saved.tick || Date.now();
+      state.req = { id: saved.id, created_at: saved.created || null, status: 'open' };
+      state.tick = createdTick(state.req) || saved.tick || Date.now();
       state.tons = saved.tons || 0;
       state.cargo = saved.cargo || '';
       state.price = saved.price;
-      state.waitExpired = !!saved.waitExpired || (WAIT - Math.floor((Date.now() - (saved.tick || Date.now())) / 1000) <= 0);
+      state.waitExpired = !!saved.waitExpired || waitLeft() <= 0;
     }
     markRole('client');
     startReqPoll();
+    previewClientRequest(false);
     rpc('vg_request_get', { p_dev: devToken(), p_id: state.req.id }).then(function (r) {
       if (!isLiveRequest(r)) { wipeJobLocal(); state.req = null; go('c-tons', speakIt); return; }
       applyRequest(r, { open: true, speak: speakIt !== false });
@@ -1385,16 +1465,16 @@
       var saved = ls('vg-active-req');
       if (isLiveRequest(r)) {
         state.req = r;
+        setTickFrom(r);
+        if (!state.tick && saved && saved.id === r.id && saved.tick) state.tick = saved.tick;
+        if (!state.tick) state.tick = Date.now();
+        state.waitExpired = waitLeft() <= 0 || !!(saved && saved.id === r.id && saved.waitExpired);
         if (saved && saved.id === r.id) {
-          state.tick = saved.tick || Date.now();
-          state.waitExpired = !!saved.waitExpired || (WAIT - Math.floor((Date.now() - (saved.tick || Date.now())) / 1000) <= 0);
           state.tons = saved.tons || r.tonnage_kg || 0;
           state.cargo = saved.cargo || r.cargo || '';
           if (saved.price !== undefined) state.price = saved.price;
           if (saved.wasWork) state.req.wasWork = true;
         } else {
-          state.tick = r.created_at ? Date.parse(r.created_at) : Date.now();
-          state.waitExpired = WAIT - Math.floor((Date.now() - state.tick) / 1000) <= 0;
           state.tons = r.tonnage_kg || 0;
           state.cargo = r.cargo || '';
           state.price = r.price_tenge;
@@ -1474,8 +1554,9 @@
     rpc('vg_rebroadcast', { p_dev: devToken(), p_id: state.req.id }).then(function (r) {
       state.req = Object.assign(state.req || {}, r || {}, { status: 'open', cancelled_by: null, cancel_reason: null, wasWork: false });
       state.match = null;
-      state.tick = Date.now();
-      state.left = WAIT;
+      setTickFrom(r);
+      if (!createdTick(r)) state.tick = Date.now();
+      state.left = waitLeft();
       state.waitExpired = false;
       persistActive();
       go('c-wait');
@@ -1582,14 +1663,9 @@
   }
 
   function startWait() {
-    clearInterval(tickTimer);
-    tickTimer = setInterval(function () {
-      if (['c-wait', 'c-offer', 'c-list'].indexOf(state.screen) < 0) return;
-      drawClock();
-      if (state.left <= 0 && !state.waitExpired) openList();
-    }, 250);
+    startTick();
     startReqPoll();
-    pollRequest();
+    if (state.req && state.req.id) pollRequest();
   }
   function startReqPoll() {
     clearInterval(pollTimer);
@@ -1914,7 +1990,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v16', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v17', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
@@ -2005,11 +2081,13 @@
     if (state.role === 'driver' && state.req && state.req.id) { openActiveRequest(true); return; }
     openActiveRequest(true);
   });
-  document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState !== 'visible') return;
-    if (state.req && state.req.id) pollRequest(true);
-    if (state.role === 'driver' && state.me) loadFeed();
-  });
+  function onForeground() {
+    if (!tabOpen()) return;
+    resumeLive({ poll: true, feed: true, fromVisible: true });
+  }
+  document.addEventListener('visibilitychange', onForeground);
+  window.addEventListener('pageshow', onForeground);
+  window.addEventListener('focus', function () { startTick(); startReqPoll(); startFeedPoll(); });
 
   showInstallUi();
   var chip = $('citybtn'); if (getCity()) chip.textContent = getCity();
@@ -2023,5 +2101,5 @@
       else go('role', false);
     });
   });
-  feedTimer = setInterval(function () { if (state.role === 'driver' && state.me && document.visibilityState !== 'hidden') loadFeed(); }, 4000);
+  startFeedPoll();
 })();
