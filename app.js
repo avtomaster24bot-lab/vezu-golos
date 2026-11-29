@@ -2171,6 +2171,9 @@
       var a = (res && res.feed) || (Array.isArray(res) ? res : []) || [];
       var dec = (res && res.decisions) || [];
       var already = state.feedGot;
+      var liveIds = {};
+      a.forEach(function (r) { if (r && r.id) liveIds[r.id] = r; });
+      var goneReq = '';
       dec.forEach(function (d) {
         var k = d.id + ':' + d.status + '@' + (d.updated_at || '');
         if (state.seenDecisions[k]) return;
@@ -2188,6 +2191,10 @@
           else announce(agreeText);
         } else if (d.status === 'declined' && state.selfDropped && state.selfDropped[d.request_id]) {
           return;
+        } else if (d.status === 'declined' && !liveIds[d.request_id] && (d.req_status === 'cancelled' || d.req_status === 'expired' || d.req_status === 'done')) {
+          /* заявку закрыли/отменили — это не «отказ от цены», а «заявка закрыта» */
+          if (state.pendingOffer && state.pendingOffer.id === d.request_id) state.pendingOffer = null;
+          goneReq = d.request_id;
         } else if (d.status === 'declined') {
           var noText = 'Клиент отказался от вашей цены ' + priceSay(d.price_tenge) + '. Можно предложить другую.';
           state.notice = noText;
@@ -2207,6 +2214,31 @@
         return true;
       });
       markFeedSeen(a);
+      /* t139u: заявка, по которой водитель торговался, закрыта на сервере (отменена, взята другим, устарела) —
+         сразу убираем экран ожидания и карточку, без перезагрузки. */
+      if (already) (state.feed || []).forEach(function (r) {
+        if (r && r.id && (r.my_offer || (state.offeredIds && state.offeredIds[r.id])) && !liveIds[r.id] && !(isActiveWork(work) && work.id === r.id)) goneReq = r.id;
+      });
+      if (state.pendingOffer && state.pendingOffer.id && !(isActiveWork(work) && work.id === state.pendingOffer.id)) {
+        var po = liveIds[state.pendingOffer.id];
+        if (!po || !po.my_offer || po.my_offer.status !== 'pending') {
+          if (!po) goneReq = state.pendingOffer.id;
+          state.pendingOffer = null;
+          if (state.screen === 'd-offer') go('d-feed', false);
+        }
+      }
+      if (already && state.counterFor && state.counterFor.box && document.body.contains(state.counterFor.box.el) &&
+          !liveIds[state.counterFor.id] && !(isActiveWork(work) && work.id === state.counterFor.id)) {
+        try { state.counterFor.box.close(); } catch (e) {}
+        goneReq = goneReq || state.counterFor.id;
+        state.counterFor = null;
+      }
+      if (goneReq) {
+        state.notice = 'Заявка закрыта';
+        if (state.screen === 'd-offer') go('d-feed', false);
+        if (state.screen === 'd-feed' || state.screen === 'd-profile') announce('Заявка закрыта');
+        else toast('Заявка закрыта');
+      }
       var notify = newOnes.length && ['d-feed', 'd-offer', 'd-profile'].indexOf(state.screen) >= 0;
       state.feed = a; state.feedGot = true;
       var work = res && res.work;
@@ -2254,6 +2286,7 @@
         announce(takeText, takeText + ' ' + currentPrompt());
         return;
       }
+      state.offeredIds = state.offeredIds || {}; if (r && r.id) state.offeredIds[r.id] = 1;
       var again = state.pendingOffer && state.pendingOffer.id === r.id;
       state.pendingOffer = r;
       state.notice = '';
@@ -2269,6 +2302,7 @@
         return '<button type="button" class="qchip" data-cchip="' + n + '">' + priceFmt(n) + '</button>';
       }).join('') + '</div>' +
       '<button type="button" class="btn btn-grad btn-xl" id="ctrok">Предложить</button>');
+    state.counterFor = { id: id, box: box };
     box.querySelectorAll('[data-cchip]').forEach(function (b) {
       b.addEventListener('click', function () { box.querySelector('#ctrp').value = b.getAttribute('data-cchip'); });
     });
@@ -2378,7 +2412,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v23', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v24', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
