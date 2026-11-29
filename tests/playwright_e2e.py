@@ -276,6 +276,10 @@ def main():
         fill_client_request(cli, cargo="мебель", price=10000)
         brD, ctxD, drv = open_driver(p, drv_key)
         close_overlays(drv)
+        if drv.locator("#tofeed").count():
+            drv.locator("#tofeed").click()
+            drv.wait_for_timeout(600)
+        close_overlays(drv)
         drv.wait_for_selector("[data-take-at]", timeout=20000)
         drv.locator("[data-take-at]").first.click()
         drv.wait_for_function("() => document.body.innerText.indexOf('работе') >= 0 || document.body.innerText.indexOf('Позвонить') >= 0", timeout=15000)

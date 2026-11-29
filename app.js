@@ -422,10 +422,13 @@
       rpc('vg_me', { p_key: driverKey() }).then(function (m) {
         state.me = m;
         rpc('vg_driver_active', { p_key: driverKey() }).then(function (w) {
-          if (w && w.id && (w.status === 'taken' || w.status === 'delivered' || w.status === 'done')) {
+          if (w && w.id && (w.status === 'taken' || w.status === 'delivered')) {
             state.taken = w; go('d-taken', speakIt);
-          } else if (m && m.photo_path) go('d-feed', speakIt);
-          else go('d-start', speakIt);
+          } else {
+            if (w && w.id) state.taken = w;
+            if (m && m.photo_path) go('d-feed', speakIt);
+            else go('d-start', speakIt);
+          }
           maybeAskPush(false);
         }).catch(function () {
           if (m && m.photo_path) go('d-feed', speakIt);
@@ -1250,7 +1253,7 @@
       if (work && work.id) {
         state.taken = Object.assign(state.taken || {}, work);
         renderBanner();
-        if (state.screen === 'd-feed' || state.screen === 'd-offer') go('d-taken', already && prevSt === work.status ? false : undefined);
+        if ((work.status === 'taken' || work.status === 'delivered') && (state.screen === 'd-feed' || state.screen === 'd-offer')) go('d-taken', already && prevSt === work.status ? false : undefined);
         else if (state.screen === 'd-taken') render();
         if (already && prevSt && prevSt !== work.status && work.status === 'done') {
           chime(); speak('Клиент подтвердил: заявка выполнена');
