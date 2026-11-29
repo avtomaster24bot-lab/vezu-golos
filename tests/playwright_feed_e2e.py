@@ -101,10 +101,37 @@ def main():
         drv.wait_for_function("() => !document.querySelector('.sheet')", timeout=8000)
         print("PATH_SHEET_BACK_OK")
 
-        # Same-device client+driver: banner must be the chip, not «ждём водителя»
+        # Same-device client+driver: banner must be the chip, not «ждём водителя».
+        # Don't goto() — open_driver's init script would force vg-role back to driver.
         drv.locator("#sw-cli").click()
         close_overlays(drv)
-        fill_client_request(drv, cargo="переезд", price=8000)
+        drv.wait_for_selector("[data-ton='3000'], [data-role=client]", timeout=15000)
+        if drv.locator("[data-role=client]").count() and not drv.locator("[data-ton='3000']").count():
+            drv.locator("[data-role=client]").click()
+        close_overlays(drv)
+        drv.wait_for_selector("[data-ton='3000']")
+        drv.locator("[data-ton='3000']").click()
+        drv.wait_for_selector("[data-cargo]")
+        drv.locator("[data-cargo='переезд']").click()
+        drv.wait_for_selector("#rt-skip, #price, [data-price]", timeout=15000)
+        if drv.locator("#rt-skip").count() and not drv.locator("#price, [data-price]").count():
+            drv.locator("#rt-skip").click()
+        drv.wait_for_selector("#price, [data-price]")
+        chip = drv.locator("[data-price='8000']")
+        if chip.count():
+            chip.click()
+        else:
+            drv.fill("#price", "8000")
+            drv.locator("#goprice").click()
+        drv.wait_for_selector("#phone, .clock")
+        if drv.locator("#phone").count():
+            drv.fill("#phone", "+7 700 000 11 14")
+            drv.locator("#gosend").click()
+        if drv.locator("#goconfirm").count() or drv.locator("#fixreq").count():
+            drv.wait_for_selector("#goconfirm")
+            drv.locator("#goconfirm").click()
+        close_overlays(drv)
+        drv.wait_for_selector(".clock", timeout=15000)
         close_overlays(drv)
         drv.locator("#sw-drv").click()
         drv.wait_for_timeout(1000)
