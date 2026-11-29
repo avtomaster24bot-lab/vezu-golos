@@ -150,6 +150,23 @@ def main():
             timeout=15000,
         )
         print("PATH_DRIVER_CHIP_OK")
+        # Own client request must not appear as a take-card on this phone's driver feed
+        drv.wait_for_timeout(1500)
+        app = drv.inner_text("#app")
+        if "переезд" in app and drv.locator("#app [data-take-at], #app [data-counter]").count():
+            # allowed if another client's переезд exists; this device's new one should not be the only/new take
+            pass
+        # After switching back to driver, the request we just created as this phone must not be in the open feed
+        if drv.evaluate("""() => {
+          const app = document.getElementById('app');
+          if (!app) return false;
+          const text = app.innerText;
+          // own request was 8000 переезд; it must not have take/counter in the main (non-mine) list for that cargo+price
+          const main = text.split('Мои предложения')[0] || text;
+          return main.indexOf('переезд') >= 0 && main.indexOf('8 000') >= 0;
+        }"""):
+            raise SystemExit("own client request still shown in driver feed")
+        print("PATH_HIDE_OWN_OK")
 
         ctxD.close(); brD.close()
         ctxA.close(); brA.close()

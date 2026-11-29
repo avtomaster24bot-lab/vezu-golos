@@ -1,13 +1,14 @@
 /* ВЕЗУ Голос: сеть в первую очередь, кэш — для офлайна start_url */
-var CACHE = 'vezu-golos-v14';
+var CACHE = 'vezu-golos-v15';
 var SHELL = ['./', 'index.html', 'privacy.html', 'style.css', 'app.js', 'config.js',
   'favicon.svg', 'manifest.webmanifest', 'vendor/qrcode.js', 'route.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-192.png', 'icons/maskable-512.png',
   'icons/apple-touch-icon.png'];
 self.addEventListener('install', function (e) {
-  self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(function (c) {
     return c.addAll(SHELL.map(function (u) { return new Request(u, { cache: 'reload' }); }));
+  }).then(function () {
+    if (!self.registration.active) return self.skipWaiting();
   }).catch(function () {}));
 });
 self.addEventListener('activate', function (e) {
@@ -22,7 +23,11 @@ self.addEventListener('fetch', function (e) {
   var nav = req.mode === 'navigate';
   var rest = u.href.split(/[?#]/)[0].slice(self.registration.scope.length);
   if (nav && !PAGES.test(rest)) return;
-  var net = nav ? fetch(new Request(req.url, { cache: 'no-cache', redirect: 'manual', credentials: 'same-origin' })) : fetch(req, { cache: 'no-cache' });
+  var net = fetch(new Request(req.url, {
+    cache: 'reload',
+    credentials: 'same-origin',
+    redirect: nav ? 'manual' : 'follow'
+  }));
   e.respondWith(net.then(function (res) {
     if (res && res.ok && res.type === 'basic' && !res.redirected) {
       var copy = res.clone(), url = new URL(req.url); url.search = '';

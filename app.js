@@ -1690,7 +1690,7 @@
     speak(state.notice);
   }
   function loadFeed() {
-    rpc('vg_driver_feed', { p_key: driverKey() }).then(function (res) {
+    rpc('vg_driver_feed', { p_key: driverKey(), p_dev: devToken() }).then(function (res) {
       if (res && res.mod_status && res.mod_status !== 'approved') {
         if (state.me) { state.me.mod_status = res.mod_status; state.me.mod_reason = res.mod_reason; }
         if (state.screen === 'd-feed' || state.screen === 'd-offer') go('d-pending', false);
@@ -1886,8 +1886,14 @@
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     var hadSW = !!navigator.serviceWorker.controller;
+    var swReloading = false;
+    function reloadForSW() {
+      if (swReloading) return;
+      swReloading = true;
+      location.reload();
+    }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v15', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
@@ -1898,15 +1904,12 @@
           });
         });
         $('updgo').addEventListener('click', function () {
-          if (reg.waiting) {
-            navigator.serviceWorker.addEventListener('controllerchange', function () { location.reload(); }, { once: true });
-            reg.waiting.postMessage('skip');
-          } else location.reload();
+          navigator.serviceWorker.addEventListener('controllerchange', reloadForSW, { once: true });
+          if (reg.waiting) reg.waiting.postMessage('skip');
+          else reloadForSW();
+          setTimeout(reloadForSW, 1200);
         });
       }).catch(function () {});
-    });
-    navigator.serviceWorker.addEventListener('controllerchange', function () {
-      if (hadSW) { var b = $('updbar'); if (b) b.hidden = false; }
     });
     navigator.serviceWorker.addEventListener('message', function (ev) {
       if (ev.data && ev.data.type === 'vg-push-click') {
