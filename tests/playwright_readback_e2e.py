@@ -107,10 +107,14 @@ def manual(p):
     page.locator("[data-cargo='мебель']").click()
     page.wait_for_selector("#rt-cmap .leaflet-container", timeout=20000)
     box = page.locator("#rt-cmap").bounding_box()
-    page.mouse.click(box["x"] + box["width"] * 0.1, box["y"] + box["height"] * 0.1)
+    page.mouse.click(box["x"] + box["width"] * 0.35, box["y"] + box["height"] * 0.4)
     page.wait_for_timeout(700)
-    page.mouse.click(box["x"] + box["width"] * 0.9, box["y"] + box["height"] * 0.9)
-    page.wait_for_selector("#rt-km", timeout=30000)
+    page.mouse.click(box["x"] + box["width"] * 0.7, box["y"] + box["height"] * 0.65)
+    try:
+        page.wait_for_selector("#rt-km", timeout=60000)
+    except Exception:
+        page.screenshot(path=os.path.join(OUT, f"{STAMP}-readback-FAIL-route.png"), full_page=True)
+        raise SystemExit("route not computed: " + page.inner_text("#rt-sum") + " | from=" + page.input_value("#rt-from-q") + " | to=" + page.input_value("#rt-to-q"))
     page.wait_for_timeout(1500)
     page.locator("#rt-next").click()
     page.wait_for_selector("[data-price='10000']")
