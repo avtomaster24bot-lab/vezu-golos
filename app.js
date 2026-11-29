@@ -334,13 +334,57 @@
     n.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1c1648;color:#fff;padding:12px 16px;border-radius:14px;z-index:60;max-width:90%';
     n.textContent = t; document.body.appendChild(n); setTimeout(function () { n.remove(); }, 2800);
   }
+  var sheetLive = null;
+  function closeAllSheets(opts) {
+    opts = opts || {};
+    var cur = sheetLive;
+    sheetLive = null;
+    document.querySelectorAll('.sheet').forEach(function (n) { n.style.pointerEvents = 'none'; n.remove(); });
+    if (cur && cur._cleanup) cur._cleanup(opts);
+  }
   function sheet(title, html) {
-    var el = document.createElement('div'); el.className = 'sheet'; el.setAttribute('role', 'dialog');
+    var reuse = !!(history.state && history.state.vgSheet);
+    closeAllSheets({ fromPop: true });
+    var el = document.createElement('div'); el.className = 'sheet'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
     el.innerHTML = '<div class="box"><h2>' + esc(title) + '</h2>' + html + '<button type="button" class="btn btn-glass" data-close style="margin-top:10px">Закрыть</button></div>';
-    function close() { el.remove(); }
-    el.addEventListener('click', function (e) { if (e.target === el || e.target.closest('[data-close]')) close(); });
+    var closed = false, pushed = false;
+    function onPop() { close({ fromPop: true }); }
+    function onKey(e) { if (e.key === 'Escape') close(e); }
+    function cleanup(opts) {
+      opts = opts || {};
+      window.removeEventListener('popstate', onPop);
+      document.removeEventListener('keydown', onKey);
+      if (pushed && !opts.fromPop) {
+        pushed = false;
+        try { history.back(); } catch (err) {}
+      }
+    }
+    function close(ev) {
+      if (closed) return;
+      closed = true;
+      if (ev && ev.preventDefault) { ev.preventDefault(); ev.stopPropagation(); }
+      el.style.pointerEvents = 'none';
+      if (sheetLive && sheetLive.el === el) sheetLive = null;
+      cleanup(ev && ev.fromPop ? { fromPop: true } : {});
+      if (el.parentNode) el.remove();
+    }
+    function shouldClose(t) { return t === el || (t && t.closest && t.closest('[data-close]')); }
+    el.addEventListener('pointerdown', function (e) {
+      if (shouldClose(e.target)) { e.preventDefault(); e.stopPropagation(); close(e); }
+    }, true);
+    el.addEventListener('click', function (e) {
+      if (shouldClose(e.target)) { e.preventDefault(); e.stopPropagation(); close(e); }
+    }, true);
     document.body.appendChild(el);
-    return { el: el, close: close, querySelector: function (s) { return el.querySelector(s); }, querySelectorAll: function (s) { return el.querySelectorAll(s); } };
+    document.addEventListener('keydown', onKey);
+    try {
+      if (reuse || (history.state && history.state.vgSheet)) pushed = true;
+      else { history.pushState({ vgSheet: true }, ''); pushed = true; }
+    } catch (err) {}
+    window.addEventListener('popstate', onPop);
+    var api = { el: el, close: close, _cleanup: cleanup, querySelector: function (s) { return el.querySelector(s); }, querySelectorAll: function (s) { return el.querySelectorAll(s); } };
+    sheetLive = api;
+    return api;
   }
 
   /* ---------- установка и шаринг ---------- */
@@ -734,6 +778,36 @@
     }
     return '<article class="card-drv"><h2>' + esc(tonLabel(r.tonnage_kg)) + '</h2><p>' + esc(lines.filter(Boolean).join(' · ')) + '</p>' + routeSlot(r.id) + acts + '</article>';
   }
+  function isLivePendingOffer(r) {
+    var off = r && r.my_offer;
+    if (!off || off.status !== 'pending') return false;
+    if (r.status && r.status !== 'open') return false;
+    if (r.created_at && (Date.now() - Date.parse(r.created_at) > 24 * 3600 * 1000)) return false;
+    if (off.created_at && (Date.now() - Date.parse(off.created_at) > 2 * 3600 * 1000)) return false;
+    return true;
+  }
+  function feedOpenList(list) {
+    return (list || []).filter(function (r) { return !isLivePendingOffer(r); });
+  }
+  function feedMineList(list) {
+    return (list || []).filter(isLivePendingOffer);
+  }
+  var mineOffersOpen = false;
+  function mineOfferCard(r) {
+    var off = r.my_offer || {};
+    var bits = [tonLabel(r.tonnage_kg)];
+    if (r.cargo) bits.push(r.cargo);
+    bits.push('ждём ответа на ' + priceFmt(off.price_tenge));
+    return '<article class="card-drv card-mine"><p>' + esc(bits.filter(Boolean).join(' · ')) + '</p>' +
+      '<button type="button" class="btn btn-warn" data-withdraw="' + esc(r.id) + '">Отозвать предложение</button></article>';
+  }
+  function mineOffersBlock(list) {
+    if (!list.length) return '';
+    return '<details class="mine-offers" id="mine-offers"' + (mineOffersOpen ? ' open' : '') + '>' +
+      '<summary>Мои предложения (' + list.length + ')</summary>' +
+      list.map(mineOfferCard).join('') +
+      '</details>';
+  }
 
   function cargoPriceLine(r) {
     r = r || state.req || {};
@@ -900,9 +974,12 @@
           : 'Карточка отправлена владельцу сайта. Когда одобрим — сюда придут заявки вашего города.') + '</p>' +
         '<button type="button" class="btn btn-grad btn-xl" id="opengprof">Открыть профиль</button>';
     } else if (state.screen === 'd-feed') {
+      var openFeed = feedOpenList(state.feed);
+      var mineFeed = feedMineList(state.feed);
       h = '<h1>Заявки <span>сейчас</span></h1>' +
         (state.notice ? '<p class="notice" id="drv-notice">' + esc(state.notice) + '</p>' : '') +
-        (state.feed.length ? state.feed.map(feedCard).join('') : '<p class="empty">Пока заявок в вашем городе нет. Как появится — скажем голосом.</p>');
+        (openFeed.length ? openFeed.map(feedCard).join('') : (mineFeed.length ? '' : '<p class="empty">Пока заявок в вашем городе нет. Как появится — скажем голосом.</p>')) +
+        mineOffersBlock(mineFeed);
     } else if (state.screen === 'd-offer' && state.pendingOffer) {
       h = '<h1>Ждём <span>ответа</span> клиента</h1>' +
         '<p class="price-big">' + esc(priceFmt(state.pendingOffer.price_tenge)) + '</p>' +
@@ -947,6 +1024,8 @@
     var bpr = $('backprof'); if (bpr) bpr.addEventListener('click', leaveProfile);
     var pcity = $('profcity'); if (pcity) pcity.addEventListener('click', function () { unlockAudio(); openCitySheet(); });
     var tofeed = $('tofeed'); if (tofeed) tofeed.addEventListener('click', function () { state.notice = ''; go('d-feed'); loadFeed(); });
+    var mineEl = $('mine-offers');
+    if (mineEl) mineEl.addEventListener('toggle', function () { mineOffersOpen = mineEl.open; });
     var ogp = $('opengprof'); if (ogp) ogp.addEventListener('click', openDriverProfile);
     var cancel = $('cancelreq'); if (cancel) cancel.addEventListener('click', cancelRequest);
     var reb = $('rebroadcast'); if (reb) reb.addEventListener('click', rebroadcastRequest);
@@ -1136,7 +1215,24 @@
   }
   function renderBanner() {
     var el = $('reqban'); if (!el) return;
+    el.classList.remove('reqban-chip');
     var live = state.req && state.req.id && !state.req.stale && state.req.status !== 'cancelled';
+    if (state.role === 'driver' && isActiveWork(state.taken)) {
+      el.hidden = false;
+      el.textContent = state.taken.status === 'delivered' ? 'Заявка в работе · ждём подтверждения' : 'У вас заявка · В работе';
+      return;
+    }
+    if (state.role === 'driver') {
+      if (!live) { el.hidden = true; el.textContent = ''; return; }
+      el.hidden = false;
+      el.classList.add('reqban-chip');
+      var stD = state.req.status;
+      if (stD === 'taken' || stD === 'delivered' || state.match) el.textContent = 'Ваша заявка в работе →';
+      else if (stD === 'open' && (state.req.wasWork || state.req.cancelled_by === 'driver')) el.textContent = 'Водитель отменил · откройте заявку →';
+      else if (stD === 'done') el.textContent = 'Ваша заявка выполнена →';
+      else el.textContent = 'Вы ждёте машину →';
+      return;
+    }
     if (!live) { el.hidden = true; el.textContent = ''; return; }
     var n = (state.offers || []).length;
     var st = state.req.status;
@@ -1147,9 +1243,6 @@
     else if (st === 'open' && (state.req.wasWork || state.req.cancelled_by === 'driver')) text = 'Водитель отменил · выберите, что делать';
     else if (n) text = 'У вас активная заявка · ' + offerWord(n);
     else text = 'У вас активная заявка · ждём водителя';
-    if (state.role === 'driver' && state.taken && (state.taken.status === 'taken' || state.taken.status === 'delivered')) {
-      text = state.taken.status === 'delivered' ? 'Заявка в работе · ждём подтверждения' : 'У вас заявка · В работе';
-    }
     el.hidden = false;
     el.textContent = text;
   }
@@ -1885,6 +1978,7 @@
   if ($('reqban')) $('reqban').addEventListener('click', function () {
     unlockAudio();
     if (state.role === 'driver' && isActiveWork(state.taken)) { go('d-taken', true); return; }
+    if (state.role === 'driver' && state.req && state.req.id) { openActiveRequest(true); return; }
     openActiveRequest(true);
   });
   document.addEventListener('visibilitychange', function () {

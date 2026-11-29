@@ -208,7 +208,9 @@ def driver_counter(drv, amount="12000"):
     drv.wait_for_function("() => !document.querySelector('.sheet') && document.body.innerText.indexOf('Ждём ответа') >= 0", timeout=15000)
 
 
-def register_driver(p):
+def register_driver(p, phone=None, plate=None):
+    phone = phone or DRV_PHONE
+    plate = plate or "123ABC02"
     br, ctx, page = launch(p)
     goto(page)
     page.wait_for_selector("[data-role=driver]")
@@ -220,13 +222,13 @@ def register_driver(p):
         page.locator("#dreg").click()
     if page.locator("#phone").count():
         page.wait_for_selector("#phone", timeout=15000)
-        page.fill("#phone", DRV_PHONE)
+        page.fill("#phone", phone)
         page.locator("#gonext").click()
         page.wait_for_selector("#phav, label:has(#photo-gal)")
         page.locator("#photo-gal").set_input_files(IMG)
         page.wait_for_selector("#phav img", timeout=10000)
         if page.locator("#plate").count():
-            page.fill("#plate", "123ABC02")
+            page.fill("#plate", plate)
         page.locator("#gonext").click()
         page.wait_for_selector("[data-ton='3000']")
         page.locator("[data-ton='3000']").click()

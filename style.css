@@ -181,3 +181,15 @@ h1 span{background:linear-gradient(90deg,var(--acc1),var(--acc2));-webkit-backgr
 .rt-pin-b span{background:#e74c3c}
 .rt-pin-car span{background:#3d8bff;font-size:17px}
 .leaflet-container{font:14px/1.3 system-ui,sans-serif}
+
+.reqban-chip{width:auto;max-width:min(520px,calc(100% - 32px));margin:8px auto 0;padding:8px 12px;
+  font-size:14px;font-weight:700;border-radius:999px;border:1px solid var(--line);
+  background:var(--card);color:var(--txt);box-shadow:none}
+.mine-offers{margin:18px 0 8px;border:1px solid var(--line);border-radius:18px;background:var(--card);padding:4px 10px 10px}
+.mine-offers summary{cursor:pointer;font-weight:800;font-size:16px;padding:12px 6px;list-style:none}
+.mine-offers summary::-webkit-details-marker{display:none}
+.mine-offers summary::before{content:"▸ ";color:var(--acc1)}
+.mine-offers[open] summary::before{content:"▾ "}
+.mine-offers .card-mine{margin:8px 0 0;padding:12px}
+.mine-offers .card-mine p{margin:0 0 10px}
+.mine-offers .card-mine .btn{min-height:48px;font-size:16px;width:100%}
