@@ -397,6 +397,13 @@
     n.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1c1648;color:#fff;padding:12px 16px;border-radius:14px;z-index:60;max-width:90%';
     n.textContent = t; document.body.appendChild(n); setTimeout(function () { n.remove(); }, 2800);
   }
+  /* Озвучка + всплывашка для каждого события по предложениям цены */
+  function announce(text, sayText) {
+    if (!text) return;
+    toast(text);
+    chime();
+    speak(sayText || text);
+  }
   var sheetLive = null;
   function closeAllSheets(opts) {
     opts = opts || {};
@@ -877,9 +884,10 @@
     var acts = '';
     if (off && off.status === 'pending') {
       acts = '<p class="status">Ждём ответа клиента на ' + esc(priceFmt(off.price_tenge)) + '</p>' +
+        '<button type="button" class="btn btn-card" data-counter="' + esc(r.id) + '">💬 Другая цена</button>' +
         '<button type="button" class="btn btn-warn" data-withdraw="' + esc(r.id) + '">Отозвать предложение</button>';
     } else {
-      if (off && off.status === 'declined') acts += '<p class="notice">Клиент отказался от прошлой цены</p>';
+      if (off && off.status === 'declined') acts += '<p class="notice">Клиент отказался от ' + esc(priceFmt(off.price_tenge)) + ' — предложите другую цену</p>';
       if (r.price_tenge != null) {
         acts += '<button type="button" class="btn btn-grad btn-xl" data-take-at="' + esc(r.id) + '" data-sum="' + esc(r.price_tenge) + '">✅ Беру за ' + esc(priceFmt(r.price_tenge)) + '</button>';
       }
@@ -908,6 +916,7 @@
     if (r.cargo) bits.push(r.cargo);
     bits.push('ждём ответа на ' + priceFmt(off.price_tenge));
     return '<article class="card-drv card-mine"><p>' + esc(bits.filter(Boolean).join(' · ')) + '</p>' +
+      '<button type="button" class="btn btn-card" data-counter="' + esc(r.id) + '">💬 Другая цена</button>' +
       '<button type="button" class="btn btn-warn" data-withdraw="' + esc(r.id) + '">Отозвать предложение</button></article>';
   }
   function mineOffersBlock(list) {
@@ -1095,7 +1104,8 @@
     } else if (state.screen === 'd-offer' && state.pendingOffer) {
       h = '<h1>Ждём <span>ответа</span> клиента</h1>' +
         '<p class="price-big">' + esc(priceFmt(state.pendingOffer.price_tenge)) + '</p>' +
-        '<p class="lead">Вы предложили свою цену. Скажем, когда клиент ответит.</p>' +
+        '<p class="lead">Вы предложили свою цену. Скажем, когда клиент ответит. Цену можно менять сколько угодно раз.</p>' +
+        '<button type="button" class="btn btn-card btn-xl" id="reoffer">💬 Другая цена</button>' +
         '<button type="button" class="btn btn-warn btn-xl" id="withdrawoff">Отозвать предложение</button>' +
         '<button type="button" class="btn btn-card" id="tofeed">К заявкам</button>';
     } else if (state.screen === 'd-taken' && state.taken) {
@@ -1146,6 +1156,7 @@
     var reb = $('rebroadcast'); if (reb) reb.addEventListener('click', rebroadcastRequest);
     var clore = $('closereq'); if (clore) clore.addEventListener('click', closeReopened);
     var woff = $('withdrawoff'); if (woff) woff.addEventListener('click', function () { withdrawOffer(); });
+    var reoff = $('reoffer'); if (reoff) reoff.addEventListener('click', function () { if (state.pendingOffer) openCounter(state.pendingOffer.id); });
     document.querySelectorAll('[data-withdraw]').forEach(function (b) {
       b.addEventListener('click', function () { withdrawOffer(b.getAttribute('data-withdraw')); });
     });
@@ -1368,6 +1379,9 @@
       wasWork: !!state.req.wasWork
     });
   }
+  function offerKey(o) {
+    return o.id + '@' + (o.updated_at || o.created_at || '') + ':' + (o.price_tenge == null ? '' : o.price_tenge);
+  }
   function rememberOffers(ids) {
     ids.forEach(function (id) { state.seenOffers[id] = 1; });
     ls('vg-seen-offers', state.seenOffers);
@@ -1458,31 +1472,41 @@
       return;
     }
     var offers = r.offers || [];
-    var was = (state.offers || []).map(function (o) { return o.id; }).join(',');
-    var unseen = offers.filter(function (o) { return !state.seenOffers[o.id]; });
+    var prevOffers = state.offers || [];
+    var was = prevOffers.map(offerKey).join(',');
+    var unseen = offers.filter(function (o) { return !state.seenOffers[offerKey(o)]; });
+    var nowKeys = offers.map(offerKey).join(',');
+    var say = '';
+    if (unseen.length && (opts.fromVisible || tabOpen())) {
+      var o0 = unseen[unseen.length - 1];
+      var prevSame = o0.driver_ref && prevOffers.filter(function (p) { return p.driver_ref === o0.driver_ref && p.id !== o0.id; })[0];
+      say = (prevSame ? 'Водитель изменил цену: ' : 'Новое предложение: водитель предлагает ') + priceSay(o0.price_tenge) +
+        (unseen.length > 1 ? '. Всего новых предложений: ' + unseen.length : '');
+    } else if (prevOffers.length > offers.length && tabOpen() && state.req && state.req.status === 'open') {
+      var gone = prevOffers.filter(function (p) {
+        return !offers.some(function (o) { return o.id === p.id || (p.driver_ref && o.driver_ref === p.driver_ref); });
+      });
+      if (gone.length) say = 'Водитель отозвал предложение ' + priceSay(gone[0].price_tenge);
+    }
+    rememberOffers(offers.map(offerKey));
     state.offers = offers;
     renderBanner();
     var onReqScreen = ['c-wait', 'c-offer', 'c-list', 'c-match'].indexOf(state.screen) >= 0;
-    if (unseen.length && (opts.fromVisible || tabOpen())) {
-      rememberOffers(unseen.map(function (o) { return o.id; }));
-      chime();
-      speak('Водитель предлагает ' + priceSay(unseen[0].price_tenge));
+    var quiet = say ? false : undefined;
+    if (state.role === 'client' || onReqScreen) {
+      if (opts.open) {
+        if (offers.length && !state.waitExpired) go('c-offer', say || opts.speak === false ? false : undefined);
+        else if (state.waitExpired) openList();
+        else go('c-wait', say || opts.speak === false ? false : undefined);
+      } else if (offers.length && state.screen === 'c-wait') {
+        go('c-offer', quiet);
+      } else if (!offers.length && state.screen === 'c-offer') {
+        if (state.waitExpired) go('c-list', false); else go('c-wait', false);
+      } else if ((state.screen === 'c-offer' || state.screen === 'c-list') && nowKeys !== was) {
+        render();
+      }
     }
-    if (state.role !== 'client' && !onReqScreen) return;
-    if (opts.open) {
-      rememberOffers(offers.map(function (o) { return o.id; }));
-      if (offers.length && !state.waitExpired) go('c-offer', opts.speak === false ? false : undefined);
-      else if (state.waitExpired) openList();
-      else go('c-wait', opts.speak === false ? false : undefined);
-      return;
-    }
-    if (offers.length && state.screen === 'c-wait') {
-      rememberOffers(offers.map(function (o) { return o.id; }));
-      go('c-offer');
-      return;
-    }
-    if (state.screen === 'c-offer' && offers.map(function (o) { return o.id; }).join(',') !== was) render();
-    if (state.screen === 'c-list' && offers.map(function (o) { return o.id; }).join(',') !== was) render();
+    if (say) announce(say);
   }
   function clearActive(notice) {
     var cancelledId = state.req && state.req.id;
@@ -1618,6 +1642,8 @@
         p_reason: reason
       }).then(function (res) {
         if (asDriver) {
+          state.selfDropped = state.selfDropped || {};
+          state.selfDropped[id] = 1;
           clearTaken();
           state.notice = 'Заявка снова открыта для других';
           speak('Заявка снова открыта для других водителей. Причина: ' + reason);
@@ -1663,7 +1689,7 @@
       state.notice = 'Предложение отозвано';
       if (state.screen === 'd-offer') go('d-feed', false);
       loadFeed();
-      speak('Предложение отозвано');
+      announce('Предложение отозвано');
     }).catch(function (e) { state.err = e.message; render(); });
   }
   function markDelivered() {
@@ -1798,12 +1824,21 @@
   function decideOffer(id, accept) {
     unlockAudio();
     if (!state.req) return;
+    var picked = (state.offers || []).filter(function (o) { return o.id === id; })[0];
+    var sum = picked ? priceSay(picked.price_tenge) : '';
     rpc('vg_offer_decide', { p_dev: devToken(), p_request_id: state.req.id, p_response_id: id, p_accept: !!accept }).then(function (r) {
-      if (accept && r && r.status === 'taken' && r.driver) { showMatch(r); return; }
+      if (accept && r && r.status === 'taken' && r.driver) {
+        showMatch(r, true);
+        var okText = 'Вы согласились' + (sum ? ' на ' + sum : '') + '. Водитель едет.';
+        announce(okText, okText + ' ' + currentPrompt());
+        return;
+      }
       state.offers = (state.offers || []).filter(function (o) { return o.id !== id; });
-      if (state.offers.length) { render(); speak(currentPrompt()); }
+      if (state.offers.length) render();
       else if (state.waitExpired) openList();
       else go('c-wait', false);
+      announce('Вы отказались' + (sum ? ' от цены ' + sum : '') + '. ' +
+        (state.offers.length ? 'Есть ещё предложения.' : 'Водители могут предложить другую цену.'));
     }).catch(function (e) { state.err = e.message; render(); });
   }
 
@@ -2082,7 +2117,7 @@
       var dec = (res && res.decisions) || [];
       var already = state.feedGot;
       dec.forEach(function (d) {
-        var k = d.id + ':' + d.status;
+        var k = d.id + ':' + d.status + '@' + (d.updated_at || '');
         if (state.seenDecisions[k]) return;
         state.seenDecisions[k] = 1;
         if (!already) return;
@@ -2093,12 +2128,18 @@
             city: d.city, cargo: d.cargo, agreed_price: d.price_tenge, status: 'taken'
           };
           state.takenKind = 'agree';
-          if (state.screen === 'd-feed' || state.screen === 'd-offer') { go('d-taken'); chime(); }
+          var agreeText = 'Клиент согласился на ' + priceSay(d.price_tenge) + '.';
+          if (state.screen === 'd-feed' || state.screen === 'd-offer') { go('d-taken', false); announce(agreeText, agreeText + ' ' + currentPrompt()); }
+          else announce(agreeText);
+        } else if (d.status === 'declined' && state.selfDropped && state.selfDropped[d.request_id]) {
+          return;
         } else if (d.status === 'declined') {
-          state.notice = 'Клиент отказался';
-          if (state.pendingOffer && (state.pendingOffer.response_id === d.id || state.pendingOffer.id === d.request_id)) state.pendingOffer = null;
-          if (state.screen === 'd-offer') { go('d-feed', false); chime(); speak('Клиент отказался'); }
-          else if (state.screen === 'd-feed') { render(); chime(); speak('Клиент отказался'); }
+          var noText = 'Клиент отказался от вашей цены ' + priceSay(d.price_tenge) + '. Можно предложить другую.';
+          state.notice = noText;
+          if (state.pendingOffer && (state.pendingOffer.response_id === d.id || (!state.pendingOffer.response_id && state.pendingOffer.id === d.request_id))) state.pendingOffer = null;
+          if (state.screen === 'd-offer' && !state.pendingOffer) go('d-feed', false);
+          else if (state.screen === 'd-feed') render();
+          announce(noText);
         }
       });
       /* Новые = ещё не показанные на ЭТОМ устройстве (хранится в localStorage), поэтому заявка,
@@ -2152,12 +2193,17 @@
     rpc('vg_take', args).then(function (r) {
       if (r && (r.status === 'taken' || r.offer_status === 'accepted')) {
         state.taken = Object.assign({}, r, { status: r.status || 'taken' }); state.takenKind = 'accept';
-        if (r.id) state.seenDecisions[(r.response_id || r.id) + ':accepted'] = 1;
-        go('d-taken'); chime();
+        if (r.response_id) state.seenDecisions[r.response_id + ':accepted@'] = 1;
+        go('d-taken', false);
+        var takeText = 'Заявка ваша за ' + priceSay(r.agreed_price) + '.';
+        announce(takeText, takeText + ' ' + currentPrompt());
         return;
       }
+      var again = state.pendingOffer && state.pendingOffer.id === r.id;
       state.pendingOffer = r;
-      go('d-offer');
+      state.notice = '';
+      go('d-offer', false);
+      announce((again ? 'Новая цена ' : 'Цена ') + priceSay(r.price_tenge) + ' отправлена клиенту. Ждём ответа.');
     }).catch(function (e) { state.err = e.message; loadFeed(); render(); });
   }
   function openCounter(id) {
