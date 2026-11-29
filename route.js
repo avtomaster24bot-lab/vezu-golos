@@ -140,6 +140,7 @@
   }
   function baseMap(L, el, center) {
     var map = L.map(el, { zoomControl: true, attributionControl: true, tap: true }).setView(center || DEF_CENTER, 12);
+    if (map.attributionControl) map.attributionControl.setPrefix(false);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
     }).addTo(map);
