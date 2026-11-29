@@ -24,7 +24,7 @@
   var IS_IOS = /iPhone|iPad|iPod/i.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   var params = new URLSearchParams(location.search);
   var FOCUS_REQ = /^[0-9a-f-]{36}$/i.test(params.get('req') || '') ? params.get('req') : '';
-  if (params.get('role') === 'driver') { try { localStorage.setItem('vg-role', JSON.stringify('driver')); } catch (e) {} }
+  if (params.get('role') === 'driver' || params.get('role') === 'client') { try { localStorage.setItem('vg-role', JSON.stringify(params.get('role'))); } catch (e) {} }
   var WAIT = params.has('wait') || params.has('t') ? Math.max(3, Math.min(180, +(params.get('wait') || params.get('t') || 180))) : (CFG.WAIT_SEC || 180);
 
   function ls(k, v) {
@@ -36,7 +36,7 @@
   var VG_KEEP = {
     'vg-key': 1, 'vg-dev': 1, 'vg-role': 1, 'vg-city': 1, 'vg-city-prompted': 1,
     'vg-muted': 1, 'vg-installed': 1, 'vg-push-asked': 1, 'vg-client-phone': 1, 'vg-state-v1': 1,
-    'vg-feed-seen': 1, 'vg-alerts-hide': 1, 'vg-tg-link': 1
+    'vg-feed-seen': 1, 'vg-alerts-hide': 1, 'vg-tg-link': 1, 'vg-tgc-link': 1
   };
   function wipeJobLocal() {
     ls('vg-active-req', null);
@@ -1110,10 +1110,12 @@
           (state.price !== routeEst() ? '<button type="button" class="btn btn-card" id="rt-useest">Поставить ' + esc(priceFmt(routeEst())) + '</button>' : '<p class="fine">Ваша цена совпадает с примерной</p>') + '</div>' : '') +
         '<button type="button" class="btn btn-say" id="sayreq" aria-label="Прослушать заявку голосом">🔊 Прослушать заявку</button>' +
         '<button type="button" class="btn btn-grad btn-xl" id="goconfirm">✅ Всё верно, отправить</button>' +
-        '<button type="button" class="btn btn-glass" id="fixreq">✏️ Исправить</button>';
+        '<button type="button" class="btn btn-glass" id="fixreq">✏️ Исправить</button>' +
+        clientAlertsBlock();
     } else if (state.screen === 'c-wait') {
       h = '<div class="search"><div class="radar" aria-hidden="true"></div>' +
         '<div class="clock" id="clock">' + esc(clockText()) + '</div><p class="status">Ищем машину…</p></div>' +
+        clientAlertsBlock() +
         '<button type="button" class="btn btn-warn" id="cancelreq">Отменить заявку</button>';
     } else if (state.screen === 'c-offer') {
       h = '<h1>Водитель <span>предлагает</span> цену</h1>' + offerCards(state.offers) +
@@ -2158,7 +2160,76 @@
     else if (pushPossible()) h += '<button type="button" class="btn btn-card" data-push-on>🔔 Уведомления на телефоне</button>';
     return h + '</div>';
   }
+
+  /* Клиент: ответы водителей в Telegram и уведомления на телефон (без кабинета — привязка к этому устройству). */
+  function refreshTgc(announce, tries) {
+    if (state.tgcBusy) return;
+    state.tgcBusy = true;
+    rpc('vg_tgc_status', { p_dev: devToken() }).then(function (t) {
+      state.tgcBusy = false;
+      state.tgcAt = Date.now();
+      if (announce && t && !t.notify && (tries || 0) < 4) { setTimeout(function () { refreshTgc(true, (tries || 0) + 1); }, 2500); }
+      var was = state.tgc && state.tgc.notify;
+      state.tgc = t || { linked: false, notify: false };
+      if (state.tgc.notify) {
+        if (state.tgcWaiting && !was) toast('Telegram подключён: ответы водителей придут туда');
+        state.tgcWaiting = false;
+      }
+      if (!!was !== !!state.tgc.notify && (state.screen === 'c-wait' || state.screen === 'c-confirm')) render();
+    }).catch(function () { state.tgcBusy = false; });
+  }
+  function tgcLinkFresh() {
+    if (!state.tgcLink) { var saved = ls('vg-tgc-link'); if (saved && saved.url) state.tgcLink = saved; }
+    return state.tgcLink && Date.now() - state.tgcLink.at < 25 * 60 * 1000;
+  }
+  function keepTgcLink(url) {
+    state.tgcLink = url ? { url: url, at: Date.now() } : null;
+    ls('vg-tgc-link', state.tgcLink);
+  }
+  function prefetchTgcLink() {
+    if (tgcLinkFresh() || state.tgcLinkBusy) return;
+    state.tgcLinkBusy = true;
+    rpc('vg_tgc_link_start', { p_dev: devToken() }).then(function (j) {
+      state.tgcLinkBusy = false;
+      if (j && j.url) {
+        keepTgcLink(j.url);
+        document.querySelectorAll('[data-tgc-link]').forEach(function (a) { a.setAttribute('href', j.url); });
+      }
+    }).catch(function () { state.tgcLinkBusy = false; });
+  }
+  function clientAlertsBlock() {
+    if (!state.tgcAt || Date.now() - state.tgcAt > 60000) setTimeout(function () { refreshTgc(false); }, 0);
+    var t = state.tgc || {};
+    var h = '<div class="alerts-strip" id="client-alerts">';
+    if (t.notify) {
+      h += '<p class="status" id="tgc-on">✅ Ответы водителей придут в Telegram</p>';
+    } else {
+      h += '<p>Узнайте об ответе водителя, даже если телефон заблокирован или приложение закрыто:</p>' +
+        '<a class="btn btn-tg btn-xl" data-tgc-link target="_blank" rel="noopener" href="' +
+        esc(tgcLinkFresh() ? state.tgcLink.url : 'https://t.me/vezu_orders_bot') + '">✈️ Получать ответы в Telegram</a>';
+    }
+    if (!pushOn() && pushPossible()) h += '<button type="button" class="btn btn-card" data-push-on>🔔 Уведомления на телефоне</button>';
+    return h + '</div>';
+  }
+  function bindClientAlerts() {
+    var links = document.querySelectorAll('[data-tgc-link]');
+    if (links.length) prefetchTgcLink();
+    links.forEach(function (a) {
+      a.addEventListener('click', function (ev) {
+        state.tgcWaiting = true;
+        if (!tgcLinkFresh()) {
+          ev.preventDefault();
+          rpc('vg_tgc_link_start', { p_dev: devToken() }).then(function (j) {
+            if (j && j.url) { keepTgcLink(null); location.href = j.url; }
+          }).catch(function (e) { toast(humanErr(e.message)); });
+          return;
+        }
+        keepTgcLink(null); /* ссылка одноразовая */
+      });
+    });
+  }
   function bindAlerts() {
+    bindClientAlerts();
     var links = document.querySelectorAll('[data-tg-link]');
     if (links.length) prefetchTgLink();
     links.forEach(function (a) {
@@ -2453,7 +2524,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v26', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v27', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
@@ -2560,6 +2631,7 @@
       setTimeout(function () { alertNewRequests(pend); }, 300);
     }
     if (state.role === 'driver' && (state.tgWaiting || !state.tg)) refreshTg(!!state.tgWaiting);
+    if (state.tgcWaiting) refreshTgc(true);
     resumeLive({ poll: true, feed: true, fromVisible: true });
   }
   document.addEventListener('visibilitychange', onForeground);

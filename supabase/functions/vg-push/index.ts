@@ -44,7 +44,7 @@ function copy(sub: Sub) {
 
 const TITLES: Record<string, (p: Record<string, unknown>) => { title: string; body: string }> = {
   new_request: () => ({ title: "ВЕЗУ Голос", body: "Новая заявка в вашем городе" }),
-  new_offer: (p) => ({ title: "ВЕЗУ Голос", body: p.price ? `Водитель предлагает ${p.price}` : "Водитель предложил цену" }),
+  new_offer: (p) => ({ title: "ВЕЗУ Голос", body: p.price ? `Водитель откликнулся: ${p.price}. Откройте и выберите` : "Водитель откликнулся. Откройте и выберите" }),
   taken: () => ({ title: "ВЕЗУ Голос", body: "Ваша заявка принята. Водитель едет" }),
   agreed: () => ({ title: "ВЕЗУ Голос", body: "Клиент согласился" }),
   declined: (p) => ({ title: "ВЕЗУ Голос", body: p.request_status === "taken" || p.request_status === "cancelled" ? "Заявку уже закрыли" : "Клиент отказался" }),
@@ -129,6 +129,71 @@ async function tgForJob(client: ReturnType<typeof db>, jobId: string) {
     if (!okSend) console.log("tg_send_fail", code);
   }
   return { n: chats.length, sent };
+}
+
+// ---------- Telegram клиенту: ответ водителя / принятие / доставка / отмена водителем ----------
+const CLIENT_KINDS = new Set(["new_offer", "taken", "delivered", "reopened"]);
+export function tgClientText(t: Record<string, unknown>) {
+  const kind = String(t.kind || "");
+  const r = (t.request || {}) as Record<string, unknown>;
+  const d = (t.driver || null) as Record<string, unknown> | null;
+  const price = t.price != null && t.price !== "" ? fmtPrice(t.price) : "";
+  const head: Record<string, string> = {
+    new_offer: "💬 <b>Водитель откликнулся на вашу заявку</b>",
+    taken: "✅ <b>Водитель принял вашу заявку и едет</b>",
+    delivered: "📦 <b>Водитель отметил доставку — подтвердите</b>",
+    reopened: "⚠️ <b>Водитель отменил. Заявка снова открыта</b>",
+  };
+  const lines = [head[kind] || "ВЕЗУ Голос"];
+  if (d) {
+    const car = [d.plate ? "машина " + escH(d.plate) : "", tonText(d.tonnage_kg)].filter(Boolean).join(", ");
+    if (car) lines.push("🚚 " + car);
+    if (d.phone) lines.push("📞 " + escH(d.phone));
+  }
+  if (price) lines.push("💰 " + (kind === "new_offer" ? "Предлагает: " : "Цена: ") + price);
+  if (kind === "reopened" && r.cancel_reason) lines.push("Причина: " + escH(String(r.cancel_reason).slice(0, 120)));
+  const sum = [tonText(r.tonnage_kg), r.cargo ? escH(r.cargo) : "", r.city ? escH(r.city) : ""].filter(Boolean).join(" · ");
+  if (sum) lines.push("", "Ваша заявка: " + sum);
+  const route = [r.from_addr, r.to_addr].filter(Boolean).map((x) => escH(String(x).slice(0, 80))).join(" → ");
+  if (route) lines.push("📍 " + route);
+  if (r.price_tenge != null && r.price_tenge !== "" && kind === "new_offer") lines.push("Ваша цена была: " + fmtPrice(r.price_tenge));
+  return lines.join("\n");
+}
+export function tgClientPayload(chat: number | string, t: Record<string, unknown>) {
+  const kind = String(t.kind || "");
+  const label = kind === "new_offer" ? "Открыть и выбрать" : kind === "delivered" ? "Открыть и подтвердить" : "Открыть заявку";
+  return {
+    chat_id: chat,
+    parse_mode: "HTML",
+    text: tgClientText(t),
+    disable_web_page_preview: true,
+    reply_markup: { inline_keyboard: [
+      [{ text: label, url: SITE + "?role=client&creq=" + encodeURIComponent(String(((t.request || {}) as Record<string, unknown>).id || "")) }],
+      [{ text: "🔕 Не присылать ответы", callback_data: "vgtgc:off" }],
+    ] },
+  };
+}
+async function tgClientForJob(client: ReturnType<typeof db>, jobId: string) {
+  const { data, error } = await client.rpc("vg_internal_tgc_target", { p_job_id: jobId });
+  if (error) { console.error("tgc_target", error.message); return 0; }
+  const t = data as Record<string, unknown> | null;
+  if (!t || t.chat_id == null) return 0;
+  const tok = await tgToken(client);
+  if (!tok) return 0;
+  let res: Record<string, unknown> = {};
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(tgClientPayload(t.chat_id as number, t)),
+    });
+    res = await r.json().catch(() => ({ ok: false, error_code: r.status }));
+  } catch (_) { res = { ok: false, error_code: 0 }; }
+  const okSend = !!res.ok;
+  const code = Number(res.error_code || 0);
+  const unbind = !okSend && (code === 403 || (code === 400 && /chat not found|user not found/i.test(String(res.description || ""))));
+  await client.rpc("vg_internal_tgc_result", { p_send_id: t.send_id, p_result: okSend ? "ok" : ("err " + code), p_unbind: unbind });
+  if (!okSend) console.log("tgc_send_fail", code);
+  return 1;
 }
 
 async function sendOne(sub: Sub, payload: Record<string, unknown>) {
@@ -220,7 +285,8 @@ Deno.serve(async (req) => {
     recipients += arr.length;
     const msgFn = TITLES[kind] || TITLES.new_request;
     const msg = msgFn({ ...payloadIn, price: fmtPrice(payloadIn.price_tenge ?? reqRow.agreed_price), request_status: payloadIn.request_status });
-    const url = kind === "new_request" && job.request_id ? SITE + "?req=" + job.request_id + "&role=driver" : SITE;
+    const url = kind === "new_request" && job.request_id ? SITE + "?req=" + job.request_id + "&role=driver"
+      : CLIENT_KINDS.has(kind) && job.request_id ? SITE + "?role=client&creq=" + job.request_id : SITE;
     const payload = { title: msg.title, body: msg.body, url, kind, request_id: job.request_id };
     const results = [];
     for (const sub of arr) {
@@ -231,6 +297,9 @@ Deno.serve(async (req) => {
     let tgRes = { n: 0, sent: 0 };
     if (kind === "new_request") {
       try { tgRes = await tgForJob(client, id); } catch (e) { console.error("tg", (e as Error).message); }
+    }
+    if (CLIENT_KINDS.has(kind)) {
+      try { tgRes = { n: await tgClientForJob(client, id), sent: 0 }; } catch (e) { console.error("tgc", (e as Error).message); }
     }
     await client.rpc("vg_internal_mark_job", { p_id: id, p_result: { sent: results.filter((x) => x.ok).length, failed: results.filter((x) => !x.ok).length, n: arr.length, tg_n: tgRes.n, tg_sent: tgRes.sent } });
     details.push({ id, kind, n: arr.length, tg: tgRes.n });
