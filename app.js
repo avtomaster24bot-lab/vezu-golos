@@ -92,6 +92,35 @@
     if (rest.length > 8) out += ' ' + rest.slice(8, 10);
     return out;
   }
+  function siteUrl(query) {
+    var u = SITE || '';
+    if (u && u.charAt(u.length - 1) !== '/') u += '/';
+    if (query) u += (query.charAt(0) === '?' ? query : '?' + query);
+    return u;
+  }
+  function appReqUrl(reqId, role) {
+    var q = [];
+    if (reqId && /^[0-9a-f-]{36}$/i.test(String(reqId))) q.push('req=' + encodeURIComponent(reqId));
+    if (role === 'driver' || role === 'client') q.push('role=' + role);
+    return siteUrl(q.length ? ('?' + q.join('&')) : '');
+  }
+  function waAppFooter(reqId, role) {
+    return 'Приложение ВЕЗУ — груз: ' + appReqUrl(reqId, role);
+  }
+  function waJoin(body, reqId, role) {
+    var foot = waAppFooter(reqId, role);
+    body = String(body || '').replace(/\s+$/g, '');
+    return (body ? body + '\n\n' : '') + foot;
+  }
+  function waHref(phone, text) {
+    var p = phoneDigits(phone);
+    if (!p) return '#';
+    return 'https://wa.me/' + p + (text ? '?text=' + encodeURIComponent(text) : '');
+  }
+  function currentReqId() {
+    return (state.req && state.req.id) || (state.taken && state.taken.id) || '';
+  }
+
   function speakDigits(p) {
     p = normPhone(p) || '';
     return p ? p.split('').join(' ') : '';
@@ -214,7 +243,7 @@
     });
   }
 
-  var APP_VER = 'v28';
+  var APP_VER = 'v29';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -621,7 +650,7 @@
   function openShare() {
     unlockAudio();
     var url = SITE, text = 'ВЕЗУ — груз — найти грузовую машину голосом или кнопкой';
-    var wa = 'https://wa.me/?text=' + encodeURIComponent(text + ' ' + url);
+    var wa = 'https://wa.me/?text=' + encodeURIComponent(waJoin(text));
     var tg = 'https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent(text);
     var s = sheet('Поделиться',
       '<div class="stack">' +
@@ -950,7 +979,7 @@
       '<p>' + esc(tonLabel(d.tonnage_kg)) + (d.city ? ' · ' + esc(d.city) : '') + (tel ? ' · ' + esc(tel) : '') +
         (d.rating_n ? ' · ' + esc(starsHtml(d.rating_avg, d.rating_n)) : '') + '</p>' +
       (d.phone ? '<div class="row-btns"><a class="btn btn-call" href="tel:+' + esc(d.phone) + '">Позвонить</a>' +
-        '<a class="btn btn-wa" target="_blank" rel="noopener" href="https://wa.me/' + esc(d.phone) + '">WhatsApp</a></div>' : '') +
+        '<a class="btn btn-wa" target="_blank" rel="noopener" href="' + esc(waHref(d.phone, waJoin('Здравствуйте! Пишу по заявке ВЕЗУ — груз.', opts.reqId || currentReqId(), 'driver'))) + '">WhatsApp</a></div>' : '') +
       '</article>';
   }
 
@@ -1058,7 +1087,7 @@
     h += '<article class="card-drv"><h2>' + esc(fmtPhone(t.client_phone)) + '</h2><p>' +
       esc(cargoPriceLine(t)) + (t.tonnage_kg ? ' · ' + esc(tonLabel(t.tonnage_kg)) : '') + '</p>' +
       (t.client_phone ? '<div class="row-btns"><a class="btn btn-call" href="tel:+' + esc(t.client_phone) + '">Позвонить</a>' +
-        '<a class="btn btn-wa" target="_blank" rel="noopener" href="https://wa.me/' + esc(t.client_phone) + '">WhatsApp</a></div>' : '') +
+        '<a class="btn btn-wa" target="_blank" rel="noopener" href="' + esc(waHref(t.client_phone, waJoin('Здравствуйте! Пишу по заявке ВЕЗУ — груз.', t.id || currentReqId(), 'client'))) + '">WhatsApp</a></div>' : '') +
       '</article>';
     h += routeSlot(t.id);
     if (st === 'taken') h += '<button type="button" class="btn btn-grad btn-xl" id="dodeliver">Доставил</button>';
@@ -2524,7 +2553,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v28', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v29', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
