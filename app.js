@@ -582,6 +582,7 @@
   }
 
   function markRole(role) {
+    if (role !== 'driver') closeReqAlert();
     state.role = role; ls('vg-role', role);
     $('sw-drv').classList.toggle('on', role === 'driver');
     $('sw-cli').classList.toggle('on', role === 'client');
@@ -1961,7 +1962,7 @@
     if (vw) vw.addEventListener('click', function () { closeReqAlert(); state.focusReq = r.id; if (state.screen !== 'd-feed') go('d-feed', false); else focusFeedReq(); });
     el.querySelector('[data-al-counter]').addEventListener('click', function () { closeReqAlert(); openCounter(r.id); });
     clearTimeout(showReqAlert.t);
-    showReqAlert.t = setTimeout(function () { if ($('vg-alert') === el) closeReqAlert(); }, 45000);
+    showReqAlert.t = setTimeout(function () { if ($('vg-alert') === el) closeReqAlert(); }, 30000);
   }
   function alertNewRequests(list) {
     if (!list || !list.length) return;
@@ -2323,7 +2324,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v20', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v21', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();

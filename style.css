@@ -195,10 +195,10 @@ h1 span{background:linear-gradient(90deg,var(--acc1),var(--acc2));-webkit-backgr
 .mine-offers .card-mine .btn{min-height:48px;font-size:16px;width:100%}
 
 /* Новая заявка: всплывающая карточка сверху */
-.vg-alert{position:fixed;left:50%;top:calc(10px + env(safe-area-inset-top));transform:translateX(-50%);z-index:70;
+.vg-alert{position:fixed;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:70;
   width:min(520px,calc(100% - 20px));background:#1c1648;border:2px solid var(--acc2);border-radius:22px;padding:14px 14px 12px;
   box-shadow:0 14px 40px #000a;animation:vgAlertIn .28s ease-out}
-@keyframes vgAlertIn{from{transform:translate(-50%,-30px);opacity:0}to{transform:translate(-50%,0);opacity:1}}
+@keyframes vgAlertIn{from{transform:translate(-50%,40px);opacity:0}to{transform:translate(-50%,0);opacity:1}}
 .vg-alert-h{display:flex;align-items:center;gap:8px;font-size:19px;margin:0 0 6px}
 .vg-alert-n{font-size:14px;color:var(--mut);font-weight:700}
 .vg-alert-x{margin-left:auto;background:transparent;border:1px solid var(--line);color:var(--txt);border-radius:12px;width:40px;height:40px;font-size:18px}
