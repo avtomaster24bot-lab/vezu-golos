@@ -421,6 +421,15 @@
   var state = { role: ls('vg-role') || '', screen: 'role', me: null, req: null, tons: 0, cargo: '', phone: ls('vg-client-phone') || '', photo: null, plate: '', err: '', notice: '', tick: 0, left: 0, feed: [], match: null, list: [], offers: [], seenIds: {}, seenDecisions: {}, seenOffers: ls('vg-seen-offers') || {}, price: undefined, waitExpired: false, taken: null, pendingOffer: null, restored: false, route: null, routes: {} };
   var tickTimer = 0, pollTimer = 0, feedTimer = 0;
 
+  function isActiveWork(w) {
+    return !!(w && w.id && (w.status === 'taken' || w.status === 'delivered') && !w.stale);
+  }
+  function clearTaken() {
+    state.taken = null;
+    state.takenKind = null;
+    renderBanner();
+  }
+
   function markRole(role) {
     state.role = role; ls('vg-role', role);
     $('sw-drv').classList.toggle('on', role === 'driver');
@@ -441,10 +450,11 @@
       rpc('vg_me', { p_key: driverKey() }).then(function (m) {
         state.me = m;
         rpc('vg_driver_active', { p_key: driverKey() }).then(function (w) {
-          if (w && w.id && (w.status === 'taken' || w.status === 'delivered')) {
+          if (isActiveWork(w)) {
             state.taken = w; go('d-taken', speakIt);
           } else {
-            if (w && w.id) state.taken = w;
+            clearTaken();
+            if (w && w.status === 'done') state.taken = w;
             if (m && m.photo_path && m.mod_status && m.mod_status !== 'approved') go('d-pending', speakIt);
             else if (m && m.photo_path) go('d-feed', speakIt);
             else go('d-start', speakIt);
@@ -753,7 +763,11 @@
   }
   function driverWorkHtml() {
     var t = state.taken || {};
-    var st = t.status || (state.req && state.req.status) || 'taken';
+    var st = t.status || (state.req && state.req.status) || '';
+    if (!isActiveWork(t) && st !== 'done') {
+      return '<h1>Заявка <span>закрыта</span></h1><p class="lead">Эта заявка больше не в работе.</p>' +
+        '<button type="button" class="btn btn-card" id="tofeed">К заявкам</button>';
+    }
     var title = st === 'delivered' ? 'Ждём <span>подтверждения</span>' : (st === 'done' ? 'Заявка <span>выполнена</span>' : 'Заявка <span>в работе</span>');
     var lead = st === 'delivered' ? '<p class="lead">Клиент должен подтвердить доставку. Если не подтвердит — заявка закроется через 24 часа.</p>' :
       (st === 'done' ? '<p class="lead">Клиент подтвердил выполнение</p>' : '<p class="lead">Позвоните клиенту и выполните перевозку</p>');
@@ -1212,8 +1226,14 @@
     if (state.screen === 'c-list' && offers.map(function (o) { return o.id; }).join(',') !== was) render();
   }
   function clearActive(notice) {
+    var cancelledId = state.req && state.req.id;
     state.req = null; state.offers = []; state.match = null; state.waitExpired = false;
     ls('vg-active-req', null);
+    if (state.taken && cancelledId && state.taken.id === cancelledId) {
+      var resumeFeed = state.role === 'driver' && (state.screen === 'd-taken' || state.screen === 'd-feed' || state.screen === 'd-offer');
+      clearTaken();
+      if (resumeFeed) { go('d-feed', false); loadFeed(); }
+    }
     renderBanner();
     if (notice && state.role === 'client' && ['c-wait','c-offer','c-list','c-match','c-reopen'].indexOf(state.screen) >= 0) {
       state.notice = notice;
@@ -1323,7 +1343,7 @@
         p_reason: reason
       }).then(function (res) {
         if (asDriver) {
-          state.taken = null;
+          clearTaken();
           state.notice = 'Заявка снова открыта для других';
           speak('Заявка снова открыта для других водителей. Причина: ' + reason);
           go('d-feed'); loadFeed();
@@ -1620,23 +1640,30 @@
       var notify = already && newOnes.length && (state.screen === 'd-feed' || state.screen === 'd-offer');
       state.feed = a; state.feedGot = true;
       var work = res && res.work;
-      var prevSt = state.taken && state.taken.status;
-      if (work && work.id) {
+      var prev = state.taken;
+      var prevSt = prev && prev.status;
+      var prevActive = isActiveWork(prev);
+      if (isActiveWork(work)) {
         state.taken = Object.assign(state.taken || {}, work);
         renderBanner();
-        if ((work.status === 'taken' || work.status === 'delivered') && (state.screen === 'd-feed' || state.screen === 'd-offer')) go('d-taken', already && prevSt === work.status ? false : undefined);
+        if (state.screen === 'd-feed' || state.screen === 'd-offer') go('d-taken', already && prevSt === work.status ? false : undefined);
         else if (state.screen === 'd-taken') render();
-        if (already && prevSt && prevSt !== work.status && work.status === 'done') {
-          chime(); speak('Клиент подтвердил: заявка выполнена');
-        }
-      } else if (state.taken && (prevSt === 'taken' || prevSt === 'delivered') && already) {
+      } else if (work && work.status === 'done' && prev && prev.id === work.id && (state.screen === 'd-taken' || prevSt === 'delivered' || prevSt === 'done')) {
+        state.taken = Object.assign(state.taken || {}, work);
+        renderBanner();
+        if (state.screen === 'd-taken') render();
+        if (already && prevSt && prevSt !== 'done') { chime(); speak('Клиент подтвердил: заявка выполнена'); }
+      } else if (prevActive) {
         var closed = res && res.closed;
         var why = (closed && closed.reason) ? (': ' + closed.reason) : '';
         state.notice = 'Клиент отменил заявку' + why;
-        state.taken = null;
-        renderBanner();
-        if (state.screen === 'd-taken') { go('d-feed', false); chime(); speak('Клиент отменил заявку' + why); }
-        else { render(); chime(); speak('Клиент отменил заявку' + why); }
+        clearTaken();
+        if (state.screen === 'd-taken' || state.screen === 'd-offer') { go('d-feed', false); chime(); speak('Клиент отменил заявку' + why); }
+        else { render(); if (already) { chime(); speak('Клиент отменил заявку' + why); } }
+      } else if (state.taken && state.taken.status !== 'done') {
+        var wasTakenScreen = state.screen === 'd-taken';
+        clearTaken();
+        if (wasTakenScreen) go('d-feed', false);
       }
       if (state.screen === 'd-feed') render();
       if (notify) { chime(); speak(reqSay(newOnes[0])); }
@@ -1812,7 +1839,7 @@
     rpc('vg_me', { p_key: driverKey() }).then(function (m) { open(m); }).catch(function () { go('d-start'); });
   }
   function leaveProfile() {
-    if (state.taken && (state.taken.status === 'taken' || state.taken.status === 'delivered')) go('d-taken');
+    if (isActiveWork(state.taken)) go('d-taken');
     else if (state.me && state.me.mod_status && state.me.mod_status !== 'approved') go('d-pending');
     else { go('d-feed'); loadFeed(); }
   }
@@ -1857,7 +1884,7 @@
   if ($('profbtn')) $('profbtn').addEventListener('click', openDriverProfile);
   if ($('reqban')) $('reqban').addEventListener('click', function () {
     unlockAudio();
-    if (state.role === 'driver' && state.taken && state.taken.id) { go('d-taken', true); return; }
+    if (state.role === 'driver' && isActiveWork(state.taken)) { go('d-taken', true); return; }
     openActiveRequest(true);
   });
   document.addEventListener('visibilitychange', function () {

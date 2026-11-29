@@ -122,6 +122,23 @@ def main():
         )
         shots.append(shot(drv, "cancel-driver-after-client"))
         print("PATH_CLIENT_CANCEL_OK")
+        # After cancel, a new request must appear on the driver feed (not the old in-work screen)
+        fill_client_request(cli, cargo="стройматериалы", price=12000)
+        close_overlays(drv)
+        if drv.locator("#tofeed").count() and not drv.locator("[data-take-at]").count():
+            drv.locator("#tofeed").click()
+            drv.wait_for_timeout(800)
+        drv.wait_for_function(
+            "() => !document.querySelector('#dodeliver') && (document.body.innerText.indexOf('стройматериалы') >= 0 || document.querySelector('[data-take-at], [data-counter]'))",
+            timeout=20000,
+        )
+        body = drv.inner_text("body")
+        if "стройматериалы" not in body:
+            raise SystemExit("new request missing from driver feed after cancel: " + body[:500])
+        if "в работе" in body.lower() and drv.locator("#dodeliver, #cancelreq.btn-xl").count():
+            raise SystemExit("driver still on old in-work after cancel: " + body[:500])
+        shots.append(shot(drv, "cancel-driver-new-feed"))
+        print("PATH_CLIENT_CANCEL_NEW_FEED_OK")
         ctxD.close(); brD.close()
         ctxC.close(); brC.close()
 
