@@ -450,6 +450,43 @@
     return api;
   }
 
+
+  function fmtPaidDate(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Almaty' });
+  }
+  function subPriceFmt(n) {
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₸';
+  }
+  function subCardHtml() {
+    var until = state.me && state.me.paid_until;
+    var dateTxt = fmtPaidDate(until) || 'дата не указана';
+    return '<div class="sub-card" id="sub-card">' +
+      '<p class="fld-lab">Подписка</p>' +
+      '<p class="sub-until" id="sub-until">Оплачено до ' + esc(dateTxt) + '</p>' +
+      '<button type="button" class="btn btn-grad btn-xl" id="paysvc">Оплатить сервис</button>' +
+      '</div>';
+  }
+  function openPaySheet() {
+    unlockAudio();
+    var cfg = (window.VG_CFG && window.VG_CFG.SUBSCRIPTION) || {};
+    var month = cfg.month || 2000, year = cfg.year || 15000;
+    var box = sheet('Оплатить сервис',
+      '<p class="lead">Выберите срок подписки</p>' +
+      '<button type="button" class="btn btn-card btn-xl" data-plan="month" id="plan-month">Месяц — ' + esc(subPriceFmt(month)) + '</button>' +
+      '<button type="button" class="btn btn-card btn-xl" data-plan="year" id="plan-year">Год — ' + esc(subPriceFmt(year)) + '</button>' +
+      '<p class="fine pay-soon" id="pay-soon" hidden>Оплата будет подключена позже. Пока всё работает как оплаченное. Принимаем Kaspi.</p>'
+    );
+    box.el.querySelectorAll('[data-plan]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var note = box.el.querySelector('#pay-soon');
+        if (note) note.hidden = false;
+      });
+    });
+  }
+
   /* ---------- установка и шаринг ---------- */
   var installEvt = null, installedFlag = !!ls('vg-installed');
   function standalone() {
@@ -1037,6 +1074,7 @@
         '<p class="lead city-line">Город: <b>' + esc(getCity() || state.me.city || 'не выбран') + '</b></p>' +
         '<button type="button" class="btn btn-glass" id="profcity">Сменить город</button>' +
         alertsProfile() +
+        subCardHtml() +
         '<button type="button" class="btn btn-grad btn-xl" id="saveprof">Сохранить</button>' +
         '<button type="button" class="btn btn-glass" id="backprof">Назад</button>';
     } else if (state.screen === 'd-pending') {
@@ -1097,6 +1135,7 @@
     var dreg = $('dreg'); if (dreg) dreg.addEventListener('click', function () { go('d-phone'); });
     var save = $('gosave'); if (save) save.addEventListener('click', saveDriver);
     var spr = $('saveprof'); if (spr) spr.addEventListener('click', saveDriverProfile);
+    var pay = $('paysvc'); if (pay) pay.addEventListener('click', openPaySheet);
     var bpr = $('backprof'); if (bpr) bpr.addEventListener('click', leaveProfile);
     var pcity = $('profcity'); if (pcity) pcity.addEventListener('click', function () { unlockAudio(); openCitySheet(); });
     var tofeed = $('tofeed'); if (tofeed) tofeed.addEventListener('click', function () { state.notice = ''; go('d-feed'); loadFeed(); });

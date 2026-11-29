@@ -19,3 +19,8 @@ body.admin{min-height:100vh}
 .assign-row{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap}
 .assign-row select{flex:1;min-height:52px;border-radius:14px;background:#120f28;color:inherit;border:1px solid var(--line);padding:0 12px;font:inherit}
 .login-box{max-width:520px;margin:24px auto}
+
+.paid-box{margin:10px 0 0;padding-top:10px;border-top:1px solid var(--line)}
+.paid-row{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:8px}
+.paid-row .fld{flex:1;min-width:160px;margin:0}
+.paid-row .btn{margin:0;min-height:52px;flex:0 0 auto}

@@ -214,3 +214,9 @@ h1 span{background:linear-gradient(90deg,var(--acc1),var(--acc2));-webkit-backgr
 .alerts-prof .fld-lab{margin:0}
 .alerts-prof .status{margin:0}
 .btn-link{background:none;border:0;color:var(--mut);text-decoration:underline;font-size:14px;padding:4px}
+
+/* Подписка в кабинете водителя */
+.sub-card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:12px;margin:0 0 14px;display:grid;gap:8px}
+.sub-card .fld-lab,.sub-until{margin:0}
+.sub-card .btn{margin:0}
+.pay-soon{margin:10px 0 0;color:var(--mut)}

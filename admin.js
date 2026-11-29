@@ -42,6 +42,8 @@
     if (/busy/.test(m)) return 'У водителя уже есть заявка в работе';
     if (/already/.test(m)) return 'Заявка уже занята или закрыта';
     if (/need_price|bad_price/.test(m)) return 'Укажите цену от 500 ₸';
+    if (/need_date|bad_date/.test(m)) return 'Укажите дату оплаты';
+    if (/bad_add/.test(m)) return 'Не удалось продлить оплату';
     if (/phone_taken/.test(m)) return 'Этот телефон уже занят';
     if (/Failed to fetch|NetworkError/i.test(m)) return 'Нет связи, попробуйте ещё раз';
     return m || 'Ошибка';
@@ -92,7 +94,31 @@
     return { phone: get('phone'), plate: get('plate'), city: get('city'), tonnage_kg: tons || null };
   }
 
-  function driverCardHtml(d, withForm) {
+
+  function fmtPaidDate(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Almaty' });
+  }
+  function dateInputValue(iso) {
+    if (!iso) return '';
+    try {
+      return new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Almaty' });
+    } catch (e) { return ''; }
+  }
+  function paidBlock(d) {
+    return '<div class="paid-box">' +
+      '<p class="admin-meta" data-paid-label>Оплачено до: ' + esc(fmtPaidDate(d.paid_until) || 'не указана') + '</p>' +
+      '<div class="paid-row">' +
+      '<label class="fld"><span>Дата</span><input class="inp" type="date" data-f="paid_until" value="' + esc(dateInputValue(d.paid_until)) + '"></label>' +
+      '<button type="button" class="btn btn-card" data-paid-add="month">+1 мес</button>' +
+      '<button type="button" class="btn btn-card" data-paid-add="year">+1 год</button>' +
+      '<button type="button" class="btn btn-grad" data-paid-set>Поставить дату</button>' +
+      '</div></div>';
+  }
+
+    function driverCardHtml(d, withForm) {
     var reason = d.mod_reason ? '<p class="admin-meta">Комментарий: ' + esc(d.mod_reason) + '</p>' : '';
     return '<article class="admin-card" data-driver="' + esc(d.id) + '">' +
       badge(d.pending_review ? 'pending' : d.mod_status) +
@@ -100,6 +126,7 @@
       '<h2>' + esc(d.plate || 'Без номера') + '</h2>' +
       photoOf(d) + livePending(d) + reason +
       (withForm ? driverForm(d) : '') +
+      paidBlock(d) +
       '<label class="fld"><span>Причина, если отклоняете или просите исправить</span>' +
       '<input class="inp" data-f="reason" maxlength="400" placeholder="Например: госномер не виден"></label>' +
       '<div class="admin-actions">' +
@@ -202,6 +229,23 @@
         assign(card.getAttribute('data-request'), sel && sel.value);
       });
     });
+    document.querySelectorAll('[data-paid-add]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var card = b.closest('[data-driver]');
+        if (!card) return;
+        setPaidUntil(card.getAttribute('data-driver'), { p_add: b.getAttribute('data-paid-add') });
+      });
+    });
+    document.querySelectorAll('[data-paid-set]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var card = b.closest('[data-driver]');
+        if (!card) return;
+        var inp = card.querySelector('[data-f="paid_until"]');
+        var ymd = inp && inp.value;
+        if (!ymd) { state.err = 'Укажите дату оплаты'; render(); return; }
+        setPaidUntil(card.getAttribute('data-driver'), { p_paid_until: ymd + 'T00:00:00+05:00' });
+      });
+    });
   }
 
   function startLogin() {
@@ -275,6 +319,18 @@
     var priceEl = null;
     rpc('vg_admin_assign', { p_session: session(), p_request: reqId, p_driver: driverId, p_price: null }).then(function () {
       state.notice = 'Заявка отправлена в работу';
+      loadAll();
+    }).catch(function (e) { state.err = e.message; render(); });
+  }
+
+  function setPaidUntil(id, args) {
+    state.err = '';
+    var body = { p_session: session(), p_driver: id };
+    if (args && args.p_add) body.p_add = args.p_add;
+    if (args && args.p_paid_until) body.p_paid_until = args.p_paid_until;
+    rpc('vg_admin_set_paid_until', body).then(function (d) {
+      var when = d && d.paid_until ? fmtPaidDate(d.paid_until) : '';
+      state.notice = when ? ('Оплачено до ' + when) : 'Дата оплаты обновлена';
       loadAll();
     }).catch(function (e) { state.err = e.message; render(); });
   }
