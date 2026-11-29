@@ -235,22 +235,56 @@
     } catch (e) {}
     if (!muted) speak(state.screen === 'role' ? 'Вы водитель или вам нужна перевозка?' : currentPrompt(), true);
   }
-  function speak(text, force) {
+  /* Очередь голоса. Прочтение заявки перед отправкой (c-confirm) — «главная» фраза:
+     фоновые объявления (опрос заявок, новые заявки в ленте, предложения) её не перебивают,
+     а ждут конца. Фразы по нажатию пользователя по-прежнему говорятся сразу. */
+  var spGen = 0, prioOn = false, prioTimer = null, deferredSay = [];
+  function inGesture() {
+    var ua = navigator.userActivation;
+    return !ua || ua.isActive === undefined ? true : !!ua.isActive;
+  }
+  function endPrio(gen, drop) {
+    if (gen != null && gen !== spGen && prioOn) return;
+    prioOn = false; clearTimeout(prioTimer);
+    if (drop) deferredSay = [];
+    if (!deferredSay.length) return;
+    var q = deferredSay; deferredSay = [];
+    setTimeout(function () { if (!prioOn) speak(q[q.length - 1].text, q[q.length - 1].force); }, 250);
+  }
+  function speak(text, force, opts) {
+    opts = opts || {};
     if (!text || (muted && !force)) return;
     if (!tabOpen()) return;
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+    if (prioOn && !opts.prio) {
+      if (state.screen !== 'c-confirm') endPrio(null, true);
+      else if (!inGesture()) { deferredSay.push({ text: text, force: force }); if (deferredSay.length > 3) deferredSay.shift(); return; }
+    }
     if (!voice) pickVoice();
+    var gen = ++spGen;
+    prioOn = !!opts.prio; clearTimeout(prioTimer);
+    if (prioOn) prioTimer = setTimeout(function () { endPrio(gen); }, 4000 + String(text).length * 110);
     var busy = false;
     try { busy = speechSynthesis.speaking || speechSynthesis.pending; speechSynthesis.cancel(); } catch (e) {}
-    function say() {
+    var started = false;
+    function say(retry) {
+      if (gen !== spGen) return; /* уже сказали что-то новее — старую фразу не произносим */
       var u = new SpeechSynthesisUtterance(text);
       u.lang = 'ru-RU'; u.rate = 1.02; u.pitch = 0.9;
       if (voice) u.voice = voice;
-      try { speechSynthesis.resume(); } catch (e) {}
+      u.onstart = function () { started = true; };
+      u.onend = u.onerror = function () { if (opts.prio && gen === spGen) endPrio(gen); };
+      try { if (speechSynthesis.paused) speechSynthesis.resume(); } catch (e) {}
       try { speechSynthesis.speak(u); } catch (e) {}
+      /* Chrome на Android иногда молча теряет фразу после cancel() — один повтор */
+      if (!retry && opts.prio) setTimeout(function () {
+        if (gen !== spGen || started) return;
+        var sp = false; try { sp = speechSynthesis.speaking || speechSynthesis.pending; } catch (e) {}
+        if (!sp) say(true);
+      }, 1500);
     }
     /* Chrome на Android теряет фразу, если speak() сразу после cancel() */
-    if (busy) setTimeout(say, 120); else say();
+    if (busy) setTimeout(function () { say(false); }, 120); else say(false);
   }
   /* Разрешение браузера на звук даёт любое касание экрана. После перезагрузки до касания голос
      может быть заблокирован — тогда во всплывающей карточке есть кнопка «Озвучить». */
@@ -682,7 +716,8 @@
     var pb = $('profbtn');
     if (pb) pb.classList.toggle('on', state.role === 'driver' && screen === 'd-profile');
     if (['c-wait', 'c-offer', 'c-list'].indexOf(screen) >= 0) startTick();
-    if (doSpeak !== false) speak(currentPrompt());
+    if (screen !== 'c-confirm' && prioOn) endPrio(null, true);
+    if (doSpeak !== false) speak(currentPrompt(), false, { prio: screen === 'c-confirm' });
   }
 
   function tonsHtml(selected) {
@@ -692,7 +727,24 @@
   }
   function confirmSay() {
     var cargo = state.cargo ? state.cargo : 'не указано';
-    return 'Проверьте заявку. Тоннаж: ' + (tonSay(state.tons) || '') + '. Что везти: ' + cargo + '. ' + (hasRoute(state.route) && state.route.km != null ? 'Маршрут ' + Math.round(state.route.km) + ' ' + plural(Math.round(state.route.km), 'километр', 'километра', 'километров') + '. ' : '') + priceSay(state.price) + '. Телефон: ' + speakDigits(state.phone) + '. Если всё верно — отправьте. Если нет — исправьте.';
+    var rt = state.route, parts = ['Проверьте заявку.'];
+    var city = getCity(); if (city) parts.push('Город: ' + city + '.');
+    parts.push('Тоннаж: ' + (tonSay(state.tons) || 'не указан') + '.');
+    parts.push('Что везти: ' + cargo + '.');
+    if (hasRoute(rt)) {
+      parts.push('Откуда: ' + (rt.from.addr || 'точка на карте') + '.');
+      parts.push('Куда: ' + (rt.to.addr || 'точка на карте') + '.');
+      if (rt.km != null) {
+        var km = Math.round(rt.km);
+        parts.push(km < 1 ? 'Маршрут меньше километра.' : 'Маршрут ' + km + ' ' + plural(km, 'километр', 'километра', 'километров') + '.');
+        var est = routeEst();
+        if (est) parts.push('Примерная цена по маршруту ' + priceSay(est) + '.');
+      }
+    }
+    parts.push('Ваша цена: ' + priceSay(state.price) + '.');
+    parts.push('Телефон: ' + speakDigits(state.phone) + '.');
+    parts.push('Если всё верно — отправьте. Если нет — исправьте.');
+    return parts.join(' ');
   }
   /* ---------- маршрут (необязательно) ---------- */
   function hasRoute(rt) { return !!(rt && rt.from && rt.to); }
@@ -1019,6 +1071,7 @@
         }).join('') + '</div>' +
         (routeEst() ? '<div class="rt-estbox" id="rt-estbox"><p>По маршруту <b>' + esc(VGRoute.fmtKm(state.route.km)) + '</b> — примерно <b>' + esc(priceFmt(routeEst())) + '</b></p>' +
           (state.price !== routeEst() ? '<button type="button" class="btn btn-card" id="rt-useest">Поставить ' + esc(priceFmt(routeEst())) + '</button>' : '<p class="fine">Ваша цена совпадает с примерной</p>') + '</div>' : '') +
+        '<button type="button" class="btn btn-card" id="sayreq">🔊 Прослушать заявку</button>' +
         '<button type="button" class="btn btn-grad btn-xl" id="goconfirm">✅ Всё верно, отправить</button>' +
         '<button type="button" class="btn btn-glass" id="fixreq">✏️ Исправить</button>';
     } else if (state.screen === 'c-wait') {
@@ -1138,6 +1191,7 @@
     });
     var send = $('gosend'); if (send) send.addEventListener('click', goConfirm);
     var conf = $('goconfirm'); if (conf) conf.addEventListener('click', sendRequest);
+    var sayr = $('sayreq'); if (sayr) sayr.addEventListener('click', function () { unlocked = true; primeSpeech(); speak(confirmSay(), true, { prio: true }); });
     var fix = $('fixreq'); if (fix) fix.addEventListener('click', function () { state.reviewing = true; go('c-phone'); });
     document.querySelectorAll('[data-fix]').forEach(function (b) {
       b.addEventListener('click', function () { state.reviewing = true; go(b.getAttribute('data-fix')); });
@@ -2324,7 +2378,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v22', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v23', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
