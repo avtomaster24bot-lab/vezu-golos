@@ -17,7 +17,8 @@ os.environ.setdefault("VG_SHOTS", "/workspace/vezu-golos/tests/screenshots/live"
 LIVE_OUT = "/workspace/vezu-golos/tests/screenshots/live"
 os.makedirs(LIVE_OUT, exist_ok=True)
 ADMIN_BASE = BASE.rstrip("/") + "/admin.html"
-PLATE = "123ABC02"
+PLATE = "SUB01902"
+PHONE = "+7 700 091 06 37"
 TARGET = "2028-03-01"
 TARGET_RU = "01.03.2028"
 SESSION_FILE = "/workspace/secrets/vg-admin-session-e2e.txt"
@@ -67,7 +68,7 @@ def main():
     session = load_or_make_session()
     print("ADMIN_SESSION_LEN", len(session))
     with sync_playwright() as p:
-        drv_key = register_driver(p, plate=PLATE)
+        drv_key = register_driver(p, phone=PHONE, plate=PLATE)
         print("DRV_KEY_LEN", len(drv_key or ""))
 
         brD, ctxD, drv = open_driver(p, drv_key)
@@ -112,14 +113,20 @@ def main():
 
         brA, ctxA, adm = open_admin(p, session)
         adm.wait_for_selector("#tab-drivers, [data-driver]", timeout=20000)
+        def find_card():
+            c = adm.locator("article[data-driver]").filter(has_text=PLATE).filter(has_text=CITY)
+            if c.count() == 0:
+                c = adm.locator("article[data-driver]").filter(has_text=PLATE)
+            return c
         if adm.locator("#tab-drivers").count():
             adm.locator("#tab-drivers").click()
-            adm.wait_for_timeout(600)
-        adm.wait_for_selector("[data-driver]", timeout=20000)
-        card = adm.locator("article[data-driver]").filter(has_text=PLATE).filter(has_text=CITY)
-        if card.count() == 0:
-            # fallback: plate only, still in test data
-            card = adm.locator("article[data-driver]").filter(has_text=PLATE)
+            adm.wait_for_timeout(800)
+        adm.wait_for_selector("[data-driver], #tab-pending", timeout=20000)
+        card = find_card()
+        if card.count() == 0 and adm.locator("#tab-pending").count():
+            adm.locator("#tab-pending").click()
+            adm.wait_for_timeout(800)
+            card = find_card()
         if card.count() == 0:
             raise SystemExit("test driver not in admin: " + adm.locator("#app").inner_text()[:800])
         card = card.first
