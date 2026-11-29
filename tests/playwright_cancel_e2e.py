@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pathlib import Path
 from playwright_e2e import (
     BASE, OUT, CITY, launch, goto, close_overlays, fill_client_request,
     open_driver, register_driver, shot, rpc,
@@ -22,7 +23,12 @@ def take_at_price(drv):
         drv.locator("#tofeed").click()
         drv.wait_for_timeout(600)
         close_overlays(drv)
-    drv.wait_for_selector("[data-take-at]", timeout=20000)
+    try:
+        drv.wait_for_selector("[data-take-at]", timeout=20000)
+    except Exception:
+        shot(drv, "take-fail")
+        print("TAKE_FAIL_BODY", (drv.inner_text("body") or "")[:800])
+        raise
     drv.locator("[data-take-at]").first.click()
     drv.wait_for_function(
         "() => document.querySelector('#cancelreq') && (document.body.innerText.indexOf('работе') >= 0 || document.body.innerText.indexOf('Позвонить') >= 0)",
@@ -57,8 +63,10 @@ def main():
     shots = []
     ids = []
     with sync_playwright() as p:
-        drv_key = register_driver(p)
-        print("DRV_KEY_LEN", len(drv_key or ""))
+        drv_key = os.environ.get("VG_DRV_KEY") or register_driver(p)
+        print("DRV_KEY_LEN", len(drv_key or ""), "REUSED" if os.environ.get("VG_DRV_KEY") else "REGISTERED")
+        Path("/tmp/vg-e2e-drv-key.txt").write_text(drv_key or "")
+        os.chmod("/tmp/vg-e2e-drv-key.txt", 0o600)
 
         # Path 1: driver cancels after take → client rebroadcasts → driver sees it again
         brC, ctxC, cli = launch(p)
@@ -124,16 +132,17 @@ def main():
         print("PATH_CLIENT_CANCEL_OK")
         # After cancel, a new request must appear on the driver feed (not the old in-work screen)
         fill_client_request(cli, cargo="стройматериалы", price=12000)
+        close_overlays(cli)
         close_overlays(drv)
-        if drv.locator("#tofeed").count() and not drv.locator("[data-take-at]").count():
+        if drv.locator("#tofeed").count() and "стройматериал" not in (drv.inner_text("body") or "").lower():
             drv.locator("#tofeed").click()
             drv.wait_for_timeout(800)
         drv.wait_for_function(
-            "() => !document.querySelector('#dodeliver') && (document.body.innerText.indexOf('стройматериалы') >= 0 || document.querySelector('[data-take-at], [data-counter]'))",
-            timeout=20000,
+            "() => !document.querySelector('#dodeliver') && document.body.innerText.toLowerCase().indexOf('стройматериал') >= 0",
+            timeout=25000,
         )
         body = drv.inner_text("body")
-        if "стройматериалы" not in body:
+        if "стройматериал" not in body.lower():
             raise SystemExit("new request missing from driver feed after cancel: " + body[:500])
         if "в работе" in body.lower() and drv.locator("#dodeliver, #cancelreq.btn-xl").count():
             raise SystemExit("driver still on old in-work after cancel: " + body[:500])

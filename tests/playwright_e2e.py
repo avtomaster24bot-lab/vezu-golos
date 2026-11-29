@@ -93,10 +93,24 @@ def client_storage_extras(page):
     return "\n".join(lines) + "\n"
 
 
+def _storage_key(v):
+    if not v:
+        return ""
+    if isinstance(v, str) and len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+        try:
+            return json.loads(v)
+        except Exception:
+            pass
+    return v
+
+
 def open_driver(p, drv_key):
-    extras = "try{ if(%r){ localStorage.setItem('vg-key', %r); localStorage.setItem('vg-role', %s);} }catch(e){}\n" % (
-        drv_key, drv_key, json.dumps(json.dumps("driver"))
+    key = _storage_key(drv_key)
+    extras = (
+        "try{ if(%s){ localStorage.setItem('vg-key', JSON.stringify(%s)); localStorage.setItem('vg-role', JSON.stringify('driver'));} }catch(e){}\n"
+        % (json.dumps(bool(key)), json.dumps(key))
     )
+
     br, ctx, page = launch(p, extras=extras)
     goto(page)
     close_overlays(page)
