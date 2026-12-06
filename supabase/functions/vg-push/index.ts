@@ -50,7 +50,9 @@ const TITLES: Record<string, (p: Record<string, unknown>) => { title: string; bo
   declined: (p) => ({ title: "ВЕЗУ — груз", body: p.request_status === "taken" || p.request_status === "cancelled" ? "Заявку уже закрыли" : "Клиент отказался" }),
   cancelled: (p) => ({ title: "ВЕЗУ — груз", body: p.by === "client" ? (p.reason ? `Клиент отменил: ${p.reason}` : "Клиент отменил заявку") : (p.reason ? `Заявку отменили: ${p.reason}` : "Заявку отменили") }),
   delivered: () => ({ title: "ВЕЗУ — груз", body: "Водитель отметил доставку — подтвердите" }),
-  done: () => ({ title: "ВЕЗУ — груз", body: "Клиент подтвердил: заявка выполнена" }),
+  confirm_remind: () => ({ title: "ВЕЗУ — груз", body: "Напоминаем: подтвердите доставку. Если не подтвердите, заявка закроется автоматически" }),
+  done: (p) => ({ title: "ВЕЗУ — груз", body: p.auto ? "Заявка закрыта автоматически: заказчик не подтвердил за 60 минут" : "Клиент подтвердил: заявка выполнена" }),
+  feed_open: (p) => ({ title: "ВЕЗУ — груз", body: Number(p.n) > 1 ? `Лента снова открыта: ${p.n} заявок в вашем городе` : "Лента снова открыта: есть заявка в вашем городе" }),
   reopened: (p) => ({ title: "ВЕЗУ — груз", body: p.reason ? `Водитель отменил: ${p.reason}. Заявка снова открыта` : "Водитель отменил, заявка снова открыта" }),
   mod_approved: () => ({ title: "ВЕЗУ — груз", body: "Ваш профиль одобрен. Можно брать заявки" }),
   mod_rejected: (p) => ({ title: "ВЕЗУ — груз", body: p.reason ? `Нужно исправить профиль: ${p.reason}` : "Нужно исправить данные профиля" }),
@@ -86,6 +88,7 @@ export function tgRequestText(r: Record<string, unknown>) {
   const route = [r.from_addr, r.to_addr].filter(Boolean).map((x) => escH(String(x).slice(0, 80))).join(" → ");
   if (route) lines.push("📍 " + route);
   if (r.route_km != null && r.route_km !== "") lines.push("🛣 ≈ " + Math.round(Number(r.route_km)) + " км");
+  if (r.calc_price != null && r.calc_price !== "") lines.push("📊 Ориентир по калькулятору: ≈ " + fmtPrice(r.calc_price));
   lines.push("💰 " + (r.price_tenge != null && r.price_tenge !== "" ? "Цена клиента: " + fmtPrice(r.price_tenge) : "Цена договорная"));
   lines.push("", "Телефон клиента откроется, когда клиент выберет вас. Откликнуться — в приложении:");
   return lines.join("\n");
@@ -102,37 +105,55 @@ export function tgRequestPayload(chat: number | string, r: Record<string, unknow
     ] },
   };
 }
+// «Ориентир по калькулятору» (calc_price) для заявки: читаем из vg_requests сервисным ключом, в RPC тарджетов его нет.
+async function addCalc(client: ReturnType<typeof db>, reqs: Record<string, unknown>[]) {
+  const ids = reqs.map((r) => String(r.id || "")).filter(Boolean);
+  if (!ids.length) return;
+  try {
+    const { data } = await client.from("vg_requests").select("id,calc_price").in("id", ids);
+    const m = new Map((data || []).map((x: { id: string; calc_price: number | null }) => [String(x.id), x.calc_price]));
+    for (const r of reqs) { const v = m.get(String(r.id)); if (v != null) r.calc_price = v; }
+  } catch (_) { /* без ориентира сообщение всё равно уйдёт */ }
+}
 async function tgForJob(client: ReturnType<typeof db>, jobId: string) {
   const { data, error } = await client.rpc("vg_internal_tg_targets", { p_job_id: jobId });
   if (error) { console.error("tg_targets", error.message); return { n: 0, sent: 0 }; }
-  const d = (data || {}) as { request?: Record<string, unknown>; chats?: Array<{ driver_id: string; chat_id: number }> };
+  const d = (data || {}) as { mode?: string; request?: Record<string, unknown>; requests?: Record<string, unknown>[]; chats?: Array<{ driver_id: string; chat_id: number }> };
   const chats = Array.isArray(d.chats) ? d.chats : [];
-  if (!chats.length || !d.request) return { n: 0, sent: 0 };
+  const reqs: Record<string, unknown>[] = d.mode === "catchup"
+    ? (Array.isArray(d.requests) ? d.requests : [])
+    : (d.request ? [d.request] : []);
+  if (!chats.length || !reqs.length) return { n: 0, sent: 0 };
+  await addCalc(client, reqs);
   const tok = await tgToken(client);
-  if (!tok) return { n: chats.length, sent: 0 };
+  if (!tok) return { n: chats.length * reqs.length, sent: 0 };
   let sent = 0;
-  for (const c of chats) {
-    let res: Record<string, unknown> = {};
-    try {
-      const r = await fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(tgRequestPayload(c.chat_id, d.request)),
-      });
-      res = await r.json().catch(() => ({ ok: false, error_code: r.status }));
-    } catch (_) { res = { ok: false, error_code: 0 }; }
-    const okSend = !!res.ok;
-    if (okSend) sent++;
-    const code = Number(res.error_code || 0);
-    // 403 — водитель заблокировал бота; 400 chat not found — чата нет. Отвязываем, чтобы не слать снова.
-    const unbind = !okSend && (code === 403 || (code === 400 && /chat not found|user not found/i.test(String(res.description || ""))));
-    await client.rpc("vg_internal_tg_result", { p_driver: c.driver_id, p_request: String(d.request.id), p_result: okSend ? "ok" : ("err " + code), p_unbind: unbind });
-    if (!okSend) console.log("tg_send_fail", code);
+  let n = 0;
+  for (const req of reqs) {
+    for (const c of chats) {
+      n++;
+      let res: Record<string, unknown> = {};
+      try {
+        const r = await fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(tgRequestPayload(c.chat_id, req)),
+        });
+        res = await r.json().catch(() => ({ ok: false, error_code: r.status }));
+      } catch (_) { res = { ok: false, error_code: 0 }; }
+      const okSend = !!res.ok;
+      if (okSend) sent++;
+      const code = Number(res.error_code || 0);
+      // 403 — водитель заблокировал бота; 400 chat not found — чата нет. Отвязываем, чтобы не слать снова.
+      const unbind = !okSend && (code === 403 || (code === 400 && /chat not found|user not found/i.test(String(res.description || ""))));
+      await client.rpc("vg_internal_tg_result", { p_driver: c.driver_id, p_request: String(req.id), p_result: okSend ? "ok" : ("err " + code), p_unbind: unbind });
+      if (!okSend) console.log("tg_send_fail", code);
+    }
   }
-  return { n: chats.length, sent };
+  return { n, sent };
 }
 
 // ---------- Telegram клиенту: ответ водителя / принятие / доставка / отмена водителем ----------
-const CLIENT_KINDS = new Set(["new_offer", "taken", "delivered", "reopened"]);
+const CLIENT_KINDS = new Set(["new_offer", "taken", "delivered", "reopened", "confirm_remind"]);
 export function tgClientText(t: Record<string, unknown>) {
   const kind = String(t.kind || "");
   const r = (t.request || {}) as Record<string, unknown>;
@@ -142,6 +163,7 @@ export function tgClientText(t: Record<string, unknown>) {
     new_offer: "💬 <b>Водитель откликнулся на вашу заявку</b>",
     taken: "✅ <b>Водитель принял вашу заявку и едет</b>",
     delivered: "📦 <b>Водитель отметил доставку — подтвердите</b>",
+    confirm_remind: "⏰ <b>Напоминаем: подтвердите доставку</b>",
     reopened: "⚠️ <b>Водитель отменил. Заявка снова открыта</b>",
   };
   const lines = [head[kind] || "ВЕЗУ — груз"];
@@ -161,7 +183,7 @@ export function tgClientText(t: Record<string, unknown>) {
 }
 export function tgClientPayload(chat: number | string, t: Record<string, unknown>) {
   const kind = String(t.kind || "");
-  const label = kind === "new_offer" ? "Открыть и выбрать" : kind === "delivered" ? "Открыть и подтвердить" : "Открыть заявку";
+  const label = kind === "new_offer" ? "Открыть и выбрать" : (kind === "delivered" || kind === "confirm_remind") ? "Открыть и подтвердить" : "Открыть заявку";
   return {
     chat_id: chat,
     parse_mode: "HTML",
@@ -284,8 +306,8 @@ Deno.serve(async (req) => {
     const arr: Sub[] = Array.isArray(subs) ? subs : [];
     recipients += arr.length;
     const msgFn = TITLES[kind] || TITLES.new_request;
-    const msg = msgFn({ ...payloadIn, price: fmtPrice(payloadIn.price_tenge ?? reqRow.agreed_price), request_status: payloadIn.request_status });
-    const url = kind === "new_request" && job.request_id ? SITE + "?req=" + job.request_id + "&role=driver"
+    const msg = msgFn({ ...payloadIn, price: fmtPrice(payloadIn.price_tenge ?? reqRow.agreed_price), request_status: payloadIn.request_status, auto: payloadIn.auto, n: payloadIn.n });
+    const url = (kind === "new_request" || kind === "feed_open") && job.request_id ? SITE + "?req=" + job.request_id + "&role=driver"
       : CLIENT_KINDS.has(kind) && job.request_id ? SITE + "?role=client&creq=" + job.request_id : SITE;
     const payload = { title: msg.title, body: msg.body, url, kind, request_id: job.request_id };
     const results = [];
@@ -295,7 +317,7 @@ Deno.serve(async (req) => {
       if (r.ok) sent++; else failed++;
     }
     let tgRes = { n: 0, sent: 0 };
-    if (kind === "new_request") {
+    if (kind === "new_request" || kind === "feed_open") {
       try { tgRes = await tgForJob(client, id); } catch (e) { console.error("tg", (e as Error).message); }
     }
     if (CLIENT_KINDS.has(kind)) {
