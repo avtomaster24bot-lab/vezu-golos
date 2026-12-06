@@ -3,7 +3,7 @@
   'use strict';
   var CFG = window.VG_CFG || {}, BASE = (CFG.SUPABASE_URL || '').replace(/\/$/, ''), KEY = CFG.SUPABASE_KEY || '';
   var TONS = { 500: 'До 500 кг', 1000: 'До 1 тонны', 2000: 'До 2 тонн', 3000: 'До 3 тонн', 5000: 'До 5 тонн' };
-  var state = { session: null, tab: 'pending', pending: [], drivers: [], requests: [], changes: [], support: [], consents: null, log: [], openThread: '', threadMsgs: {}, err: '', notice: '', linked: false, bot: 'vezu_orders_bot', login: null };
+  var state = { session: null, tab: 'pending', pending: [], drivers: [], requests: [], changes: [], support: [], consents: null, log: [], openThread: '', threadMsgs: {}, err: '', notice: '', linked: false, bot: 'vezu_orders_bot', login: null, search: { drivers: '', requests: '' }, searchCaret: null };
 
   function ls(k, v) {
     try {
@@ -30,6 +30,50 @@
     if (rest.length > 8) out += ' ' + rest.slice(8, 10);
     return out;
   }
+  function searchDigits(s) { return String(s || '').replace(/\D/g, ''); }
+  function phoneVariants(d) {
+    d = String(d || '');
+    var out = [d];
+    /* префикс 8/+7 снимаем только когда уже есть часть номера, иначе «87» не должно показать всех */
+    if (d.length >= 4 && (d[0] === '8' || d[0] === '7')) {
+      if (d[0] === '8') out.push('7' + d.slice(1));
+      out.push(d.slice(1));
+    }
+    return out;
+  }
+  function phoneMatch(stored, query) {
+    var q = searchDigits(query);
+    if (!q) return true;
+    var s = searchDigits(stored);
+    var qv = phoneVariants(q), sv = phoneVariants(s), i, j;
+    for (i = 0; i < qv.length; i++) {
+      if (!qv[i]) continue;
+      if (s.indexOf(qv[i]) >= 0) return true;
+      for (j = 0; j < sv.length; j++) { if (sv[j].indexOf(qv[i]) >= 0) return true; }
+    }
+    return false;
+  }
+  function phoneOfDriver(d) {
+    return [d && d.phone, d && d.pending && d.pending.phone].filter(Boolean).join(' ');
+  }
+  function filterByPhone(list, getPhone, q) {
+    if (!searchDigits(q)) return list.slice();
+    return (list || []).filter(function (x) { return phoneMatch(getPhone(x), q); });
+  }
+  function searchBox(kind, found) {
+    var q = state.search[kind] || '';
+    var has = !!searchDigits(q);
+    var count = !has ? '' : (found ? ('Найдено: ' + found) : 'Ничего не найдено');
+    return '<div class="admin-search">' +
+      '<label class="admin-search-lab" for="adm-phone">Поиск по телефону</label>' +
+      '<div class="admin-search-row">' +
+      '<input class="inp" id="adm-phone" type="tel" inputmode="tel" autocomplete="off" placeholder="701 123, 8 701…, +7 (701)…" value="' + esc(q) + '">' +
+      '<button type="button" class="admin-search-clear" id="adm-phone-clear"' + (q ? '' : ' hidden') + ' aria-label="Очистить поиск">✕</button>' +
+      '</div>' +
+      (has ? '<p class="admin-search-count" id="adm-phone-count">' + count + '</p>' : '') +
+      '</div>';
+  }
+
   function photoUrl(path) { return path ? BASE + '/storage/v1/object/public/vg_photos/' + path : ''; }
   function priceFmt(n) {
     if (n == null || n === '') return 'договорная';
@@ -400,9 +444,17 @@
     } else if (state.tab === 'changes') {
       body = state.changes.length ? state.changes.map(changeCardHtml).join('') : '<p class="admin-empty" id="changes-empty">Нет заявок на изменение профиля.</p>';
     } else if (state.tab === 'drivers') {
-      body = state.drivers.length ? state.drivers.slice(0, lim('drivers')).map(function (d) { return driverCardHtml(d, true); }).join('') + moreBtn('drivers', state.drivers.length) : '<p class="admin-empty">Пока нет водителей.</p>';
+      var drvList = filterByPhone(state.drivers, phoneOfDriver, state.search.drivers);
+      var drvQ = !!searchDigits(state.search.drivers);
+      body = searchBox('drivers', drvList.length) + (drvList.length
+        ? drvList.slice(0, lim('drivers')).map(function (d) { return driverCardHtml(d, true); }).join('') + moreBtn('drivers', drvList.length)
+        : ('<p class="admin-empty" id="drivers-empty">' + (drvQ ? 'Ничего не найдено' : 'Пока нет водителей.') + '</p>'));
     } else if (state.tab === 'requests') {
-      body = state.requests.length ? state.requests.slice(0, lim('requests')).map(function (r) { return requestCardHtml(r, state.drivers); }).join('') + moreBtn('requests', state.requests.length) : '<p class="admin-empty">Заявок нет.</p>';
+      var reqList = filterByPhone(state.requests, function (r) { return r.phone; }, state.search.requests);
+      var reqQ = !!searchDigits(state.search.requests);
+      body = searchBox('requests', reqList.length) + (reqList.length
+        ? reqList.slice(0, lim('requests')).map(function (r) { return requestCardHtml(r, state.drivers); }).join('') + moreBtn('requests', reqList.length)
+        : ('<p class="admin-empty" id="requests-empty">' + (reqQ ? 'Ничего не найдено' : 'Заявок нет.') + '</p>'));
     } else if (state.tab === 'support') {
       body = state.support.length ? state.support.slice(0, lim('support')).map(supportCardHtml).join('') + moreBtn('support', state.support.length) : '<p class="admin-empty" id="support-empty">Сообщений в поддержку пока нет.</p>';
     } else if (state.tab === 'consents') {
@@ -484,6 +536,29 @@
         }, 400);
       });
     });
+    var phoneInp = $('adm-phone');
+    if (phoneInp) {
+      if (state.searchCaret != null) {
+        try { phoneInp.setSelectionRange(state.searchCaret, state.searchCaret); } catch (e) {}
+        phoneInp.focus();
+        state.searchCaret = null;
+      }
+      phoneInp.addEventListener('input', function () {
+        if (state.tab === 'drivers' || state.tab === 'requests') {
+          state.search[state.tab] = phoneInp.value;
+          state.searchCaret = phoneInp.selectionStart;
+          render();
+        }
+      });
+    }
+    var phoneClr = $('adm-phone-clear');
+    if (phoneClr) {
+      phoneClr.addEventListener('click', function () {
+        if (state.tab === 'drivers' || state.tab === 'requests') state.search[state.tab] = '';
+        state.searchCaret = 0;
+        render();
+      });
+    }
     document.querySelectorAll('[data-more]').forEach(function (b) {
       b.addEventListener('click', function () { LIMITS[b.getAttribute('data-more')] += 30; render(); });
     });
