@@ -38,6 +38,8 @@ def main():
         dr.wait_for_selector("#profbtn:not([hidden])", timeout=20000)
         dr.locator("#profbtn").click()
         dr.wait_for_selector("[data-vg-support]")
+        dr.wait_for_function("() => { const i=document.querySelector('#app img'); return !i || (i.complete && i.naturalWidth>0); }")
+        dr.locator("[data-vg-support]").first.scroll_into_view_if_needed(); dr.wait_for_timeout(400)
         shot(dr, "support-driver-profile")
         dr.locator("[data-vg-support]").first.click()
         dr.wait_for_selector("#suptext")
