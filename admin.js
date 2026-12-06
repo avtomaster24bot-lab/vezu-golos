@@ -77,6 +77,59 @@
   var ST_REQ = { open: 'Открыта', taken: 'В работе', delivered: 'Доставлена', done: 'Выполнена', cancelled: 'Отменена', expired: 'Истекла' };
   var ST_RESP = { pending: 'ждёт', accepted: 'принят', declined: 'отклонён', withdrawn: 'отозван', expired: 'истёк', superseded: 'заменён' };
   var FIELD_RU = { name: 'Имя', car: 'Автомобиль', phone: 'Телефон', plate: 'Госномер', tonnage_kg: 'Тоннаж', city: 'Город', photo_path: 'Фото' };
+
+  var FIELD_ORDER = ['name', 'car', 'phone', 'plate', 'tonnage_kg', 'city', 'photo_path'];
+  var FIELD_ALIASES = { full_name: 'name', driver_name: 'name', fio: 'name', car_model: 'car', car_name: 'car', auto: 'car', vehicle: 'car', car_brand: 'car' };
+  function normFields(f) {
+    var out = {};
+    Object.keys(f || {}).forEach(function (k) { out[FIELD_ALIASES[k] || k] = f[k]; });
+    return out;
+  }
+  function emptyVal(v) { return v == null || String(v).trim() === ''; }
+  function fieldShow(k, v) {
+    if (k === 'photo_path') return v ? '<img class="admin-thumb" src="' + esc(photoUrl(v)) + '" alt="">' : '<span class="chg-empty">нет</span>';
+    if (emptyVal(v)) return '<span class="chg-empty">не указано</span>';
+    if (k === 'phone') return esc(fmtPhone(v));
+    if (k === 'tonnage_kg') return esc(TONS[v] || v);
+    return esc(v);
+  }
+  function diffRows(cur, fields, ready) {
+    if (ready && ready.length) return ready;
+    var f = normFields(fields || {}), keys;
+    keys = FIELD_ORDER.filter(function (k) { return Object.prototype.hasOwnProperty.call(f, k); });
+    Object.keys(f).forEach(function (k) { if (keys.indexOf(k) < 0) keys.push(k); });
+    return keys.map(function (k) { return { key: k, label: FIELD_RU[k] || k, from: cur ? cur[k] : null, to: f[k] }; })
+      .filter(function (r) { return String(r.from == null ? '' : r.from) !== String(r.to == null ? '' : r.to); });
+  }
+  function changeDiffHtml(cur, fields, ready) {
+    var rows = diffRows(cur || {}, fields || {}, ready);
+    if (!rows.length) return '<p class="notice chg-miss">В заявке нет отличающихся полей.</p>';
+    var shown = {};
+    rows.forEach(function (r) { shown[r.key] = 1; });
+    var rest = FIELD_ORDER.filter(function (k) { return !shown[k] && k !== 'photo_path'; });
+    return '<div class="chg-list"><p class="chg-head">Что изменилось</p>' + rows.map(function (r) {
+      return '<div class="chg-row" data-chg="' + esc(r.key) + '"><p class="chg-lab">' + esc(r.label || FIELD_RU[r.key] || r.key) + '</p>' +
+        '<div class="chg-pair"><div class="chg-from"><span>Было</span><div>' + fieldShow(r.key, r.from) + '</div></div>' +
+        '<div class="chg-arrow" aria-hidden="true">→</div>' +
+        '<div class="chg-to"><span>Стало</span><div>' + fieldShow(r.key, r.to) + '</div></div></div></div>';
+    }).join('') +
+      (rest.length ? '<details class="admin-more"><summary>Остальные поля без изменений</summary><p class="admin-meta">' +
+        rest.map(function (k) { return esc(FIELD_RU[k] || k) + ': ' + (emptyVal((cur || {})[k]) ? 'не указано' : fieldShow(k, cur[k])); }).join(' · ') +
+        '</p></details>' : '') + '</div>';
+  }
+  function isRegPending(d) {
+    return d.mod_status === 'pending' || d.mod_status === 'rejected';
+  }
+  function pendingChangeOf(d) {
+    if (d.pending_change) return d.pending_change;
+    if (!d.change_id || !state.changes) return null;
+    var i, c;
+    for (i = 0; i < state.changes.length; i++) {
+      c = state.changes[i];
+      if (c.id === d.change_id || (c.driver && c.driver.id === d.id)) return c;
+    }
+    return null;
+  }
   function fmtDt(iso) {
     if (!iso) return '';
     try { return new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' }); } catch (e) { return ''; }
@@ -102,8 +155,9 @@
   function livePending(d) {
     var live = (d.phone ? fmtPhone(d.phone) : 'нет телефона') + ' · ' + (d.plate || 'без номера') + ' · ' + (TONS[d.tonnage_kg] || '') + ' · ' + (d.city || '');
     var p = d.pending;
-    if (!p) return '<p class="admin-meta">' + esc(live) + '</p>';
+    if (!p || !isRegPending(d)) return '<p class="admin-meta">' + esc(live) + '</p>';
     var pend = (p.phone ? fmtPhone(p.phone) : '') + ' · ' + (p.plate || '') + ' · ' + (TONS[p.tonnage_kg] || '') + ' · ' + (p.city || '');
+    if (pend === live) return '<p class="admin-meta">' + esc(live) + '</p>';
     return '<p class="admin-meta">Сейчас: ' + esc(live) + '</p><p class="admin-meta">Новые данные: ' + esc(pend) + '</p>';
   }
   function driverForm(d) {
@@ -178,15 +232,17 @@
       '<button type="button" class="btn ' + (d.blocked ? 'btn-ok' : 'btn-no') + '" data-block="' + (d.blocked ? '0' : '1') + '">' + (d.blocked ? 'Снять блокировку' : 'Заблокировать водителя') + '</button>' +
       '</details>';
     return '<article class="admin-card" data-driver="' + esc(d.id) + '">' +
-      badge(d.pending_review || d.pending ? 'pending' : d.mod_status) +
-      (d.pending_review || d.pending ? '<span class="badge pending">Есть правки</span>' : '') +
+      badge(isRegPending(d) ? (d.mod_status === 'rejected' ? 'rejected' : 'pending') : d.mod_status) +
+      (isRegPending(d) && (d.pending_review || d.pending) ? '<span class="badge pending">Есть правки</span>' : '') +
       (d.blocked ? '<span class="badge rejected">Заблокирован</span>' : '') +
-      (d.change_id ? '<span class="badge pending">Заявка на изменение</span>' : '') +
+      (pendingChangeOf(d) ? '<span class="badge pending">Заявка на изменение</span>' : '') +
       '<h2>' + esc(d.plate || 'Без номера') + '</h2>' +
       photoOf(d) +
       '<label class="btn btn-card admin-photo-up">📷 ' + (d.photo_path ? 'Заменить фото' : 'Загрузить фото') +
       '<input type="file" accept="image/*" data-admin-photo hidden></label>' +
       livePending(d) + info + reason + fix +
+      (pendingChangeOf(d) ? '<div class="chg-on-card">' + changeDiffHtml(d, pendingChangeOf(d).fields, pendingChangeOf(d).diff) +
+        '<button type="button" class="btn btn-card" data-open-change="' + esc(pendingChangeOf(d).id) + '">Открыть заявку на вкладке «Изменения»</button></div>' : '') +
       (withForm ? driverForm(d) : '') +
       paidBlock(d) + more +
       '<label class="fld"><span>Причина, если отклоняете или просите исправить</span>' +
@@ -247,13 +303,8 @@
 
   function changeCardHtml(c) {
     var d = c.driver || {};
-    var rows = Object.keys(c.fields || {}).map(function (k) {
-      if (k === 'photo_path') return '<tr><td>Фото</td><td>' + (d.photo_path ? '<img class="admin-thumb" src="' + esc(photoUrl(d.photo_path)) + '" alt="">' : '—') + '</td><td><img class="admin-thumb" src="' + esc(photoUrl(c.fields[k])) + '" alt="новое"></td></tr>';
-      var was = k === 'phone' ? fmtPhone(d.phone) : (k === 'tonnage_kg' ? (TONS[d.tonnage_kg] || '') : (d[k] || '—'));
-      var nw = k === 'phone' ? fmtPhone(c.fields[k]) : (k === 'tonnage_kg' ? (TONS[c.fields[k]] || c.fields[k]) : c.fields[k]);
-      return '<tr><td>' + esc(FIELD_RU[k] || k) + '</td><td>' + esc(was) + '</td><td><b>' + esc(nw) + '</b></td></tr>';
-    }).join('');
-    var f = c.fields || {};
+    var f = normFields(c.fields || {});
+    var rows = changeDiffHtml(d, f, c.diff);
     var form = c.status === 'pending' ? '<details class="admin-more"><summary>Поправить перед одобрением</summary><div class="fld-row">' +
       ['name', 'car', 'plate', 'city'].filter(function (k) { return k in f; }).map(function (k) {
         return '<label class="fld"><span>' + esc(FIELD_RU[k]) + '</span><input class="inp" data-ed="' + k + '" value="' + esc(f[k]) + '"></label>';
@@ -266,7 +317,7 @@
       ' ' + esc(fmtDt(c.decided_at)) + (c.admin_comment ? ' · ' + esc(c.admin_comment) : '') + '</p>';
     return '<article class="admin-card" data-change="' + esc(c.id) + '"><h2>' + esc(d.plate || 'Без номера') + ' · ' + esc(fmtPhone(d.phone)) + '</h2>' +
       '<p class="admin-meta">' + esc(d.city || '') + ' · подана ' + esc(fmtDt(c.created_at)) + '</p>' +
-      '<table class="admin-diff"><thead><tr><th></th><th>Сейчас</th><th>Хочет</th></tr></thead><tbody>' + rows + '</tbody></table>' + form + '</article>';
+      rows + form + '</article>';
   }
 
   function supportCardHtml(t) {
@@ -326,7 +377,7 @@
   }
 
   function counts() {
-    var pend = state.drivers.filter(function (d) { return d.mod_status === 'pending' || d.pending; }).length;
+    var pend = state.drivers.filter(isRegPending).length;
     var sup = state.support.reduce(function (a, t) { return a + (t.unread || 0); }, 0);
     return { pending: pend, changes: state.changes.length, support: sup };
   }
@@ -343,7 +394,7 @@
         return '<button type="button" class="btn ' + (state.tab === t[0] ? 'btn-grad' : 'btn-card') + '" data-tab="' + t[0] + '" id="tab-' + t[0] + '">' + t[1] + (t[2] ? ' <span class="tabn">' + t[2] + '</span>' : '') + '</button>';
       }).join('') + '</div>';
     var body = '';
-    var pendingDrivers = state.drivers.filter(function (d) { return d.mod_status === 'pending' || d.mod_status === 'rejected' || d.pending; });
+    var pendingDrivers = state.drivers.filter(isRegPending);
     if (state.tab === 'pending') {
       body = pendingDrivers.length ? pendingDrivers.map(function (d) { return driverCardHtml(d, true); }).join('') : '<p class="admin-empty" id="pending-empty">Нет карточек на проверке.</p>';
     } else if (state.tab === 'changes') {
@@ -421,6 +472,17 @@
     var out = $('logout'); if (out) out.addEventListener('click', logout);
     document.querySelectorAll('[data-tab]').forEach(function (b) {
       b.addEventListener('click', function () { state.tab = b.getAttribute('data-tab'); state.err = ''; state.notice = ''; loadTab(); });
+    });
+    document.querySelectorAll('[data-open-change]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = b.getAttribute('data-open-change');
+        state.tab = 'changes'; state.err = ''; state.notice = '';
+        loadAll();
+        setTimeout(function () {
+          var el = document.querySelector('[data-change="' + id + '"]');
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 400);
+      });
     });
     document.querySelectorAll('[data-more]').forEach(function (b) {
       b.addEventListener('click', function () { LIMITS[b.getAttribute('data-more')] += 30; render(); });
@@ -644,6 +706,7 @@
     }).catch(fail);
   }
   function loadTab() {
+    render();
     if (state.tab === 'consents') {
       rpc('vg_admin_consents', { p_session: session(), p_limit: 100 }).then(function (c) { state.consents = c; render(); }).catch(failSess);
       render(); return;
@@ -665,6 +728,15 @@
       state.requests = arr[1] || [];
       state.changes = arr[2] || [];
       state.support = arr[3] || [];
+      (function () {
+        var map = {};
+        state.changes.forEach(function (c) {
+          if (c && c.driver && c.driver.id) map[c.driver.id] = c;
+        });
+        state.drivers.forEach(function (d) {
+          if (!d.pending_change && map[d.id]) d.pending_change = map[d.id];
+        });
+      })();
       render();
       if (state.tab === 'support' && state.openThread) loadThread(state.openThread);
       if (state.tab === 'consents' || state.tab === 'log') loadTab();

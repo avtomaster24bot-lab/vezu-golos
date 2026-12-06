@@ -47,3 +47,24 @@ body.admin{min-height:100vh}
 
 /* загрузка фото водителя админом */
 .admin-photo-up{display:inline-flex;align-items:center;gap:6px;margin:6px 0 4px;cursor:pointer;width:auto}
+
+/* Было → Стало: заявка на изменение профиля */
+.inp{color:var(--txt);font-family:inherit}
+.chg-list{margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:16px;background:#12122a}
+.chg-head{margin:0 0 10px;font-weight:800;font-size:16px}
+.chg-row{padding:10px 0;border-top:1px solid var(--line)}
+.chg-row:first-of-type{border-top:0;padding-top:0}
+.chg-lab{margin:0 0 8px;font-weight:700;font-size:15px;color:var(--mut)}
+.chg-pair{display:flex;align-items:stretch;gap:8px}
+.chg-from,.chg-to{flex:1;min-width:0;border-radius:12px;padding:10px 12px;font-size:18px;font-weight:700;word-break:break-word}
+.chg-from{background:#2a1f1f;border:1px solid #5a3030}
+.chg-to{background:#14331f;border:1px solid #2f7a4a}
+.chg-from span,.chg-to span{display:block;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;opacity:.7;margin-bottom:4px}
+.chg-arrow{align-self:center;font-size:22px;font-weight:800;color:var(--acc2);flex:0 0 auto}
+.chg-empty{font-weight:600;opacity:.55}
+.chg-on-card{margin:10px 0}
+.chg-miss{margin:8px 0}
+@media (max-width:480px){
+  .chg-pair{flex-direction:column;gap:6px}
+  .chg-arrow{align-self:center;transform:rotate(90deg)}
+}

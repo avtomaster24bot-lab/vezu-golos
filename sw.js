@@ -1,5 +1,5 @@
 /* ВЕЗУ Голос: сеть в первую очередь, кэш — для офлайна start_url */
-var CACHE = 'vezu-golos-v39';
+var CACHE = 'vezu-golos-v40';
 var SHELL = ['./', 'index.html', 'privacy.html', 'style.css', 'app.js', 'consent.js', 'config.js',
   'favicon.svg', 'manifest.webmanifest', 'vendor/qrcode.js', 'route.js', 'calc.js', 'extras.css', 'support.js', 'profile-edit.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-192.png', 'icons/maskable-512.png',
