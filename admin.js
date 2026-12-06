@@ -247,8 +247,21 @@
       return new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Almaty' });
     } catch (e) { return ''; }
   }
+  function payIntentBadge(d) {
+    var x = state.payIntents && state.payIntents[d.id];
+    if (!x) return '';
+    var when = '';
+    try { when = new Date(x.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' }); } catch (e) {}
+    return '<p class="admin-meta"><span class="badge pending" data-pay-intent>💬 Хочет оплатить: ' + (x.plan === 'year' ? 'год' : 'месяц') + '</span> ' + esc(when) + '</p>';
+  }
+  function loadPayIntents() {
+    rpc('vg_admin_pay_intents', { p_session: session() }).then(function (m) {
+      state.payIntents = m || {};
+      if (state.tab === 'drivers' || state.tab === 'pending') render();
+    }).catch(function () {});
+  }
   function paidBlock(d) {
-    return '<div class="paid-box">' +
+    return '<div class="paid-box">' + payIntentBadge(d) +
       '<p class="admin-meta" data-paid-label>Оплачено до: ' + esc(fmtPaidDate(d.paid_until) || 'не указана') + '</p>' +
       '<div class="paid-row">' +
       '<label class="fld"><span>Дата</span><input class="inp" type="date" data-f="paid_until" value="' + esc(dateInputValue(d.paid_until)) + '"></label>' +
@@ -822,6 +835,7 @@
     loadAll();
   }
   function loadAll() {
+    loadPayIntents();
     Promise.all([
       rpc('vg_admin_drivers_full', { p_session: session() }),
       rpc('vg_admin_requests_full', { p_session: session(), p_days: 14 }),

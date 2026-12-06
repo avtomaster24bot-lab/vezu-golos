@@ -246,7 +246,7 @@
     });
   }
 
-  var APP_VER = 'v43';
+  var APP_VER = 'v44';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -912,51 +912,42 @@
   function openPaySheet() {
     unlockAudio();
     var cfg = (window.VG_CFG && window.VG_CFG.SUBSCRIPTION) || {};
+    var wa = String((window.VG_CFG && window.VG_CFG.PAY_WA) || '77714105797').replace(/\D/g, '');
     var month = cfg.month || 10000, year = cfg.year || 95000, save = cfg.save || (month * 12 - year);
-    var plans = { month: { name: 'Месяц', sum: month }, year: { name: 'Год', sum: year } };
-    var picked = '';
+    var m = state.me || {};
+    var who = 'Госномер: ' + (m.plate || 'не указан') + '\nТелефон: ' + (fmtPhone(m.phone) || 'не указан') + '\nИмя: ' + (m.name || 'не указано');
+    function msg(txt) { return 'Хочу пользоваться сервисом ВЕЗУ груз и оплатить ' + txt + '\n' + who; }
+    var plans = {
+      month: { label: 'Месяц — ' + subPriceFmt(month), text: msg('1 месяц (' + subPriceFmt(month) + ')') },
+      year: { label: 'Год — ' + subPriceFmt(year), text: msg('1 год (' + subPriceFmt(year) + ')') }
+    };
+    function href(k) { return 'https://wa.me/' + wa + '?text=' + encodeURIComponent(plans[k].text); }
     var box = sheet('Оплатить сервис',
-      '<p class="lead">Выберите срок подписки</p>' +
-      '<button type="button" class="btn btn-card btn-xl plan" data-plan="month" id="plan-month">Месяц — ' + esc(subPriceFmt(month)) + '</button>' +
-      '<button type="button" class="btn btn-card btn-xl plan" data-plan="year" id="plan-year">Год — ' + esc(subPriceFmt(year)) + '<small class="plan-save">экономия ' + esc(subPriceFmt(save)) + '</small></button>' +
-      '<div class="pay-steps" id="pay-steps" hidden></div>'
+      '<p class="lead">Нажмите на срок — откроется WhatsApp с готовым сообщением. Отправьте его, и мы пришлём реквизиты для оплаты.</p>' +
+      '<a class="btn btn-grad btn-xl plan" id="plan-month" data-plan="month" href="' + esc(href('month')) + '" target="_blank" rel="noopener">💬 ' + esc(plans.month.label) + '</a>' +
+      '<a class="btn btn-grad btn-xl plan" id="plan-year" data-plan="year" href="' + esc(href('year')) + '" target="_blank" rel="noopener">💬 ' + esc(plans.year.label) + '<small class="plan-save">экономия ' + esc(subPriceFmt(save)) + '</small></a>' +
+      '<p class="fine">Если WhatsApp не открылся — скопируйте текст и отправьте на +7 771 410 57 97.</p>' +
+      '<div class="pay-steps"><button type="button" class="btn btn-card" id="pay-copy-month">📋 Скопировать: месяц</button>' +
+      '<button type="button" class="btn btn-card" id="pay-copy-year">📋 Скопировать: год</button></div>'
     );
-    var steps = box.el.querySelector('#pay-steps');
-    function pick(k) {
-      picked = k;
-      var pl = plans[k];
-      box.el.querySelectorAll('[data-plan]').forEach(function (b) {
-        var on = b.getAttribute('data-plan') === k;
-        b.classList.toggle('btn-grad', on); b.classList.toggle('btn-card', !on);
-        b.setAttribute('aria-pressed', on ? 'true' : 'false');
-      });
-      var kp = cfg.KASPI_PHONE ? '<p class="pay-line">Kaspi: <b>' + esc(cfg.KASPI_PHONE) + '</b></p>' : '';
-      var kl = cfg.KASPI_LINK ? '<a class="btn btn-card btn-xl" href="' + esc(cfg.KASPI_LINK) + '" target="_blank" rel="noopener">Открыть Kaspi</a>' : '';
-      steps.hidden = false;
-      steps.innerHTML = '<p class="pay-sum">К оплате: <b>' + esc(pl.name) + ' — ' + esc(subPriceFmt(pl.sum)) + '</b></p>' +
-        kp + kl +
-        '<p class="fine">Оплатите через Kaspi и нажмите кнопку ниже. Администратор проверит оплату и продлит срок — вам придёт уведомление.</p>' +
-        '<p class="err" id="pay-err" hidden></p>' +
-        '<button type="button" class="btn btn-grad btn-xl" id="pay-done">Я оплатил — сообщить администратору</button>';
-      var done = steps.querySelector('#pay-done');
-      done.addEventListener('click', function () {
-        var err = steps.querySelector('#pay-err'); err.hidden = true;
-        done.disabled = true;
-        var m = me2();
-        var text = 'Оплатил подписку: ' + pl.name + ' — ' + subPriceFmt(pl.sum) + '. Прошу продлить срок.' + (m && m.plate ? ' Госномер ' + m.plate + '.' : '');
-        rpc('vg_support_send', { p_dev: devToken(), p_key: driverKey(), p_body: text, p_request: null }).then(function () {
-          steps.innerHTML = '<p class="notice">Отправили администратору. Срок продлим после проверки оплаты.</p>';
-          toast('Сообщение об оплате отправлено');
-        }).catch(function (e) {
-          done.disabled = false; err.textContent = e.message || 'Не удалось отправить, попробуйте ещё раз'; err.hidden = false;
-        });
-      });
-      try { steps.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {}
+    function logIntent(k) {
+      try { rpc('vg_pay_intent', { p_key: driverKey(), p_plan: k }).catch(function () {}); } catch (e) {}
     }
-    function me2() { return state.me; }
-    box.el.querySelectorAll('[data-plan]').forEach(function (b) {
-      b.addEventListener('click', function () { pick(b.getAttribute('data-plan')); });
+    box.el.querySelectorAll('a[data-plan]').forEach(function (a) {
+      /* обычная ссылка target=_blank: браузер откроет WhatsApp сам; запись о намерении — отдельно, без ожидания */
+      a.addEventListener('click', function () { logIntent(a.getAttribute('data-plan')); toast('Открываем WhatsApp…'); });
     });
+    ['month', 'year'].forEach(function (k) {
+      box.el.querySelector('#pay-copy-' + k).addEventListener('click', function () {
+        var done = function () { toast('Текст скопирован'); logIntent(k); };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(plans[k].text).then(done).catch(function () { fallbackCopy(plans[k].text); done(); });
+        else { fallbackCopy(plans[k].text); done(); }
+      });
+    });
+    function fallbackCopy(text) {
+      var ta = document.createElement('textarea'); ta.value = text; ta.style.cssText = 'position:fixed;left:-999px;top:0';
+      document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} ta.remove();
+    }
   }
 
   /* ---------- установка и шаринг ---------- */
@@ -3089,7 +3080,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v43', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v44', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();

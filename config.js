@@ -32,6 +32,8 @@ window.VG_CFG = {
     KASPI_PHONE: '',
     KASPI_LINK: ''
   },
+  /* WhatsApp владельца для оплаты, пока платёжные сервисы не подключены (тот же номер, что в privacy.html) */
+  PAY_WA: '77714105797',
   VAPID_PUBLIC: 'BMSscuonlsOpZ7vugCp7hPztw7oN60zlLuwN30aNgzBXxD-_iuIb-iDdIdqwsMkILvk_rBxb-4xzoe4wWea8RXQ'
 };
 
