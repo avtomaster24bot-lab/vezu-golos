@@ -289,6 +289,13 @@ async function notifyAdminUndelivered(requestId: string) {
   return { sent: 1 };
 }
 
+async function noDriversText(city: string, tons: number) {
+  const { data: ds } = await db.from("vg_drivers").select("tonnage_kg").eq("city", city).eq("mod_status", "approved").not("photo_path", "is", null);
+  const max = Math.max(0, ...((ds ?? []) as Array<{ tonnage_kg: number }>).map((d) => Number(d.tonnage_kg) || 0));
+  if (max > 0 && max < tons) return "⚠️ В городе есть одобренные водители (" + (ds ?? []).length + "), но их грузоподъёмность максимум " + max + " кг, а заявка на " + tons + " кг — в ленте водителей она НЕ появится.";
+  return "⚠️ В этом городе нет подходящих одобренных водителей — заявку пока никто не увидит.";
+}
+
 async function notifyAdminNewRequest(requestId: string, drivers: number, tgN: number) {
   const { data: chat } = await db.rpc("vz_tg_admin_chat");
   if (!chat) { console.log("admin telegram not linked, skip new request notify"); return { sent: 0, skipped: "not_linked" }; }
@@ -304,7 +311,7 @@ async function notifyAdminNewRequest(requestId: string, drivers: number, tgN: nu
   if (r.phone) lines.push("📞 " + esc(fmtPh(r.phone)));
   lines.push(drivers > 0
     ? "🚚 Подходящих водителей: " + drivers + (tgN > 0 ? " (в Telegram: " + tgN + ")" : " (в Telegram никто не подключён)")
-    : "⚠️ В этом городе нет подходящих одобренных водителей — заявку пока никто не увидит.");
+    : await noDriversText(String(r.city || ""), Number(r.tonnage_kg || 0)));
   lines.push("🆔 " + String(r.id).slice(0, 8));
   const res = await tg("sendMessage", {
     chat_id: chat, text: lines.join("\n"), parse_mode: "HTML", disable_web_page_preview: true,
