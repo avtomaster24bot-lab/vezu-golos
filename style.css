@@ -21,7 +21,7 @@ a{color:#9ad7ff}
 .logo b{display:block;font-size:18px;letter-spacing:.04em}
 .logo small{display:block;color:var(--mut);font-weight:600;font-size:12px;margin-top:-2px}
 .icon-btn,.city-chip{border:1px solid var(--line);background:var(--card);border-radius:999px;
-  padding:8px 12px;min-height:44px;cursor:pointer}
+  padding:8px 12px;min-height:44px;cursor:pointer;color:var(--txt);-webkit-text-fill-color:var(--txt)}
 .city-chip{max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
 .switch{display:flex;margin:10px 16px 0;border:1px solid var(--line);border-radius:18px;overflow:hidden;background:var(--card)}
 .switch button{flex:1;border:0;background:transparent;padding:12px 8px;font-weight:800;font-size:15px;cursor:pointer;color:var(--mut)}
