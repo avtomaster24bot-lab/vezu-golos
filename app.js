@@ -246,7 +246,7 @@
     });
   }
 
-  var APP_VER = 'v35';
+  var APP_VER = 'v36';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -1004,6 +1004,10 @@
   }
   var CONFIRM_WAIT_MIN = 60;
   var CONFIRM_REMIND_MIN = 20;
+  var TAKE_WAIT_H = 12;
+  var TAKE_HINT_AFTER_H = 10;
+  var UNDELIVERED_NOTE = 'auto: not delivered 12h';
+  var UNDELIVERED_CLIENT = 'Водитель не отметил доставку за 12 часов, заявка закрыта. Если груз не доставлен — создайте заявку заново / напишите в поддержку';
   function confirmLeftMin(r) {
     r = r || {};
     if (!r.delivered_at) return CONFIRM_WAIT_MIN;
@@ -1018,6 +1022,33 @@
   }
   function isAutoDone(r) {
     return !!(r && r.done_note === 'auto: confirm timeout 60m');
+  }
+  function isUndeliveredClosed(r) {
+    if (!r || r.status !== 'expired') return false;
+    var note = r.done_note || r.cancel_reason || '';
+    return note === UNDELIVERED_NOTE;
+  }
+  function takeLeftMin(r) {
+    r = r || {};
+    if (!r.taken_at) return TAKE_WAIT_H * 60;
+    var end = Date.parse(r.taken_at) + TAKE_WAIT_H * 3600 * 1000;
+    var n = Math.ceil((end - Date.now()) / 60000);
+    return n > 0 ? n : 0;
+  }
+  function takeHintText(r) {
+    var n = takeLeftMin(r);
+    if (n <= 0) return 'Отметьте «Доставил», иначе заявка сейчас закроется';
+    return 'Отметьте «Доставил», иначе заявка закроется через ' + n + ' мин';
+  }
+  function shouldHintTake(r) {
+    if (!r || r.status !== 'taken' || !r.taken_at) return false;
+    return (Date.now() - Date.parse(r.taken_at)) / 3600000 >= TAKE_HINT_AFTER_H;
+  }
+  function maybeHintTake(r) {
+    if (!shouldHintTake(r)) return;
+    if (state.takeHinted === r.id) return;
+    state.takeHinted = r.id;
+    if (tabOpen()) { chime(); speak(takeHintText(r)); toast(takeHintText(r)); }
   }
   function maybeRemindConfirm(r) {
     if (!r || r.status !== 'delivered' || !r.delivered_at) return;
@@ -1062,7 +1093,7 @@
             state.taken = w; go('d-taken', speakIt);
           } else {
             clearTaken();
-            if (w && w.status === 'done') state.taken = w;
+            if (w && (w.status === 'done' || isUndeliveredClosed(w))) state.taken = w;
             if (m && m.photo_path && m.mod_status && m.mod_status !== 'approved') go('d-pending', speakIt);
             else if (m && m.photo_path) { go('d-feed', speakIt); loadFeed(); }
             else go('d-start', speakIt);
@@ -1086,6 +1117,11 @@
   function workPrompt(asClient) {
     var st = (state.req && state.req.status) || (state.taken && state.taken.status) || '';
     if (st === 'delivered') return asClient ? 'Водитель отметил доставку — подтвердите. ' + confirmWaitText(state.req || {}) + '.' : confirmWaitText(state.taken || state.req || {}) + '.';
+    if (isUndeliveredClosed(state.req || state.taken) || st === 'expired') {
+      if (isUndeliveredClosed(state.req || state.taken)) {
+        return asClient ? UNDELIVERED_CLIENT : 'Заявка закрыта: вы не отметили доставку за 12 часов.';
+      }
+    }
     if (st === 'done') {
       if (isAutoDone(state.req || state.taken)) return asClient ? 'Заявка закрыта автоматически: вы не подтвердили доставку за 60 минут.' : 'Заявка закрыта автоматически: заказчик не подтвердил за 60 минут.';
       return asClient ? (state.req && state.req.rating ? 'Заявка выполнена. Спасибо за оценку.' : 'Заявка выполнена. Оцените водителя, если хотите.') : 'Клиент подтвердил: заявка выполнена.';
@@ -1415,9 +1451,11 @@
     var r = state.req || {};
     var d = state.match || r.driver || {};
     var st = r.status || 'taken';
-    var title = st === 'delivered' ? 'Подтвердите <span>доставку</span>' : (st === 'done' ? (isAutoDone(r) ? 'Заявка <span>закрыта</span>' : 'Заявка <span>выполнена</span>') : 'Заявка <span>в работе</span>');
+    var title = st === 'delivered' ? 'Подтвердите <span>доставку</span>' : (isUndeliveredClosed(r) ? 'Заявка <span>закрыта</span>' : (st === 'done' ? (isAutoDone(r) ? 'Заявка <span>закрыта</span>' : 'Заявка <span>выполнена</span>') : 'Заявка <span>в работе</span>'));
     var lead = st === 'delivered' ? '<p class="notice" id="deliver-note">Водитель отметил доставку — подтвердите. Если не подтвердите, заявка закроется через ' + confirmLeftMin(r) + ' мин</p>' :
-      (st === 'done' ? (isAutoDone(r) ? '<p class="lead">Вы не подтвердили доставку за 60 минут — заявка закрыта автоматически. Можно оценить водителя</p>' : '<p class="lead">Можно оценить водителя</p>') : '<p class="lead">Водитель принял заявку и едет</p>');
+      (isUndeliveredClosed(r) ? '<p class="notice" id="undelivered-note">' + esc(UNDELIVERED_CLIENT) + '</p>' +
+        '<button type="button" class="btn btn-grad btn-xl" id="newafterexp">Создать заявку заново</button>' :
+      (st === 'done' ? (isAutoDone(r) ? '<p class="lead">Вы не подтвердили доставку за 60 минут — заявка закрыта автоматически. Можно оценить водителя</p>' : '<p class="lead">Можно оценить водителя</p>') : '<p class="lead">Водитель принял заявку и едет</p>'));
     var h = '<h1>' + title + '</h1>' + lead + '<p class="lead">' + esc(cargoPriceLine(r)) + '</p>' + driverCard(d);
     if (st === 'delivered') h += '<button type="button" class="btn btn-grad btn-xl" id="dodone">✅ Выполнено</button>';
     if (st === 'done' && !r.rating) {
@@ -1433,12 +1471,16 @@
     var t = state.taken || {};
     var st = t.status || (state.req && state.req.status) || '';
     if (!isActiveWork(t) && st !== 'done') {
-      return '<h1>Заявка <span>закрыта</span></h1><p class="lead">Эта заявка больше не в работе.</p>' +
+      var closedLead = isUndeliveredClosed(t)
+        ? 'Заявка закрыта: вы не отметили доставку за 12 часов.'
+        : 'Эта заявка больше не в работе.';
+      return '<h1>Заявка <span>закрыта</span></h1><p class="lead">' + esc(closedLead) + '</p>' +
         '<button type="button" class="btn btn-card" id="tofeed">К заявкам</button>';
     }
     var title = st === 'delivered' ? 'Ждём <span>подтверждения</span>' : (st === 'done' ? 'Заявка <span>выполнена</span>' : 'Заявка <span>в работе</span>');
     var lead = st === 'delivered' ? '<p class="lead" id="confirm-left">' + esc(confirmWaitText(t)) + '</p><p class="notice" id="feed-hold">Новые заявки появятся после завершения текущей</p>' :
-      (st === 'done' ? (isAutoDone(t) ? '<p class="lead">Заказчик не подтвердил за 60 минут — заявка закрыта автоматически</p>' : '<p class="lead">Клиент подтвердил выполнение</p>') : '<p class="lead">Позвоните клиенту и выполните перевозку</p>');
+      (st === 'done' ? (isAutoDone(t) ? '<p class="lead">Заказчик не подтвердил за 60 минут — заявка закрыта автоматически</p>' : '<p class="lead">Клиент подтвердил выполнение</p>') :
+      ('<p class="lead">Позвоните клиенту и выполните перевозку</p>' + (shouldHintTake(t) ? '<p class="notice" id="take-hint">' + esc(takeHintText(t)) + '</p>' : '')));
     var h = '<h1>' + title + '</h1>' + lead;
     if (st === 'taken' || st === 'delivered') h += '<button type="button" class="btn btn-warn btn-xl" id="cancelreq">Отменить</button>';
     h += '<article class="card-drv"><h2>' + esc(fmtPhone(t.client_phone)) + '</h2><p>' +
@@ -1462,7 +1504,8 @@
         '<button type="button" class="btn btn-card btn-xl" data-role="client">Нужна перевозка</button>' +
         '</div>';
     } else if (state.screen === 'c-tons') {
-      h = '<h1>Какая <span>машина</span> нужна?</h1>' + tonsHtml();
+      h = (state.notice ? '<p class="notice" id="cli-notice">' + esc(state.notice) + '</p>' : '') +
+        '<h1>Какая <span>машина</span> нужна?</h1>' + tonsHtml();
     } else if (state.screen === 'c-cargo') {
       h = '<h1>Что <span>везти</span>?</h1><p class="lead">Выберите, скажите голосом или напишите</p>' +
         '<div class="stack">' + CARGO.map(function (c) {
@@ -1507,7 +1550,7 @@
     } else if (state.screen === 'c-offer') {
       h = '<h1>Водитель <span>предлагает</span> цену</h1>' + offerCards(state.offers) +
         '<button type="button" class="btn btn-warn" id="cancelreq">Отменить заявку</button>';
-    } else if (state.screen === 'c-match' && (state.match || (state.req && state.req.driver))) {
+    } else if (state.screen === 'c-match' && (state.match || (state.req && state.req.driver) || isUndeliveredClosed(state.req))) {
       h = clientWorkHtml();
     } else if (state.screen === 'c-reopen' && state.req) {
       var why = (state.req.cancel_reason || '').trim();
@@ -1651,6 +1694,9 @@
     });
     var deliv = $('dodeliver'); if (deliv) deliv.addEventListener('click', markDelivered);
     var doneb = $('dodone'); if (doneb) doneb.addEventListener('click', confirmDone);
+    var newexp = $('newafterexp'); if (newexp) newexp.addEventListener('click', function () {
+      wipeJobLocal(); state.req = null; state.match = null; state.reqStatus = ''; go('c-tons', false);
+    });
     document.querySelectorAll('[data-star]').forEach(function (b) {
       b.addEventListener('click', function () { rateDriver(+b.getAttribute('data-star')); });
     });
@@ -1833,6 +1879,9 @@
     if (dn && state.req && state.req.status === 'delivered') {
       dn.textContent = 'Водитель отметил доставку — подтвердите. Если не подтвердите, заявка закроется через ' + confirmLeftMin(state.req) + ' мин';
     }
+    var th = $('take-hint');
+    if (th && state.taken && shouldHintTake(state.taken)) th.textContent = takeHintText(state.taken);
+    if (state.taken && state.taken.status === 'taken') maybeHintTake(state.taken);
     if (['c-wait', 'c-offer', 'c-list'].indexOf(state.screen) < 0) return;
     if (left <= 0 && !state.waitExpired) openList();
   }
@@ -1891,7 +1940,7 @@
     var live = state.req && state.req.id && !state.req.stale && state.req.status !== 'cancelled';
     if (state.role === 'driver' && isActiveWork(state.taken)) {
       el.hidden = false;
-      el.textContent = state.taken.status === 'delivered' ? 'Ждём подтверждения · автозакрытие через ' + confirmLeftMin(state.taken) + ' мин' : 'У вас заявка · В работе';
+      el.textContent = state.taken.status === 'delivered' ? 'Ждём подтверждения · автозакрытие через ' + confirmLeftMin(state.taken) + ' мин' : (shouldHintTake(state.taken) ? takeHintText(state.taken) : 'У вас заявка · В работе');
       return;
     }
     if (state.role === 'driver') {
@@ -1921,6 +1970,18 @@
   function applyRequest(r, opts) {
     opts = opts || {};
     if (!r) return;
+    if (isUndeliveredClosed(r)) {
+      state.req = Object.assign(state.req || {}, r);
+      if (r.driver) state.match = r.driver;
+      persistActive();
+      if (tabOpen() && state.undeliveredSpoken !== r.id) {
+        state.undeliveredSpoken = r.id;
+        chime(); speak(UNDELIVERED_CLIENT); toast(UNDELIVERED_CLIENT);
+      }
+      if (state.role === 'client') go('c-match', false);
+      else render();
+      return;
+    }
     if (r.status === 'cancelled' || r.stale || r.status === 'expired') {
       if ((r.status === 'taken' || r.status === 'delivered' || r.status === 'done') && r.driver && !r.stale) { /* keep */ } else {
         var note = r.status === 'cancelled' ? ('Заявка отменена' + (r.cancel_reason ? ': ' + r.cancel_reason : '')) : (r.stale || r.status === 'expired' ? 'Заявка истекла' : '');
@@ -2057,6 +2118,7 @@
     startReqPoll();
     previewClientRequest(false);
     rpc('vg_request_get', { p_dev: devToken(), p_id: state.req.id }).then(function (r) {
+      if (isUndeliveredClosed(r)) { applyRequest(r, { open: true, speak: speakIt !== false }); return; }
       if (!isLiveRequest(r)) { wipeJobLocal(); state.req = null; go('c-tons', speakIt); return; }
       applyRequest(r, { open: true, speak: speakIt !== false });
     }).catch(function () { wipeJobLocal(); state.req = null; go('c-tons', speakIt); });
@@ -2064,7 +2126,10 @@
   function restoreActive() {
     return rpc('vg_client_active', { p_dev: devToken() }).then(function (r) {
       var saved = ls('vg-active-req');
-      if (isLiveRequest(r)) {
+      if (isUndeliveredClosed(r)) {
+        state.req = r;
+        applyRequest(r, { fromVisible: tabOpen(), open: true });
+      } else if (isLiveRequest(r)) {
         state.req = r;
         setTickFrom(r);
         if (!state.tick && saved && saved.id === r.id && saved.tick) state.tick = saved.tick;
@@ -2764,6 +2829,16 @@
         renderBanner();
         if (state.screen === 'd-feed' || state.screen === 'd-offer') go('d-taken', already && prevSt === work.status ? false : undefined);
         else if (state.screen === 'd-taken') render();
+      } else if (work && isUndeliveredClosed(work) && prev && prev.id === work.id) {
+        state.taken = Object.assign(state.taken || {}, work);
+        if (already && prevSt && prevSt !== 'expired') {
+          chime();
+          speak('Заявка закрыта: вы не отметили доставку за 12 часов.');
+          toast('Заявка закрыта: вы не отметили доставку за 12 часов.');
+        }
+        clearTaken();
+        if (state.screen === 'd-taken' || state.screen === 'd-offer' || prevActive) { go('d-feed', false); freedToFeed = true; }
+        else render();
       } else if (work && work.status === 'done' && prev && prev.id === work.id && (state.screen === 'd-taken' || prevSt === 'delivered' || prevSt === 'done')) {
         state.taken = Object.assign(state.taken || {}, work);
         renderBanner();
@@ -2939,7 +3014,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v35', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v36', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();

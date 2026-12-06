@@ -137,7 +137,7 @@
   }
 
   function requestCardHtml(r, drivers) {
-    var st = r.status === 'taken' || r.status === 'delivered' ? 'В работе' : (r.status === 'done' ? 'Выполнена' : (r.status === 'cancelled' ? 'Отменена' : 'Открыта'));
+    var st = r.status === 'taken' || r.status === 'delivered' ? 'В работе' : (r.status === 'done' ? 'Выполнена' : (r.status === 'cancelled' ? 'Отменена' : (r.status === 'expired' ? (r.done_note === 'auto: not delivered 12h' || r.cancel_reason === 'auto: not delivered 12h' ? 'Закрыта (не доставлена)' : 'Истекла') : 'Открыта')));
     var drv = r.driver ? (fmtPhone(r.driver.phone) + ' · ' + (r.driver.plate || '')) : 'ещё без водителя';
     var same = (drivers || []).filter(function (d) {
       return d.mod_status === 'approved' && d.photo_path && d.city === r.city && d.tonnage_kg >= r.tonnage_kg;

@@ -53,9 +53,14 @@ const TITLES: Record<string, (p: Record<string, unknown>) => { title: string; bo
   confirm_remind: () => ({ title: "ВЕЗУ — груз", body: "Напоминаем: подтвердите доставку. Если не подтвердите, заявка закроется автоматически" }),
   done: (p) => ({ title: "ВЕЗУ — груз", body: p.auto ? "Заявка закрыта автоматически: заказчик не подтвердил за 60 минут" : "Клиент подтвердил: заявка выполнена" }),
   feed_open: (p) => ({ title: "ВЕЗУ — груз", body: Number(p.n) > 1 ? `Лента снова открыта: ${p.n} заявок в вашем городе` : "Лента снова открыта: есть заявка в вашем городе" }),
+  expired: () => ({ title: "ВЕЗУ — груз", body: "Водитель не отметил доставку за 12 часов, заявка закрыта. Если груз не доставлен — создайте заявку заново / напишите в поддержку" }),
   reopened: (p) => ({ title: "ВЕЗУ — груз", body: p.reason ? `Водитель отменил: ${p.reason}. Заявка снова открыта` : "Водитель отменил, заявка снова открыта" }),
   mod_approved: () => ({ title: "ВЕЗУ — груз", body: "Ваш профиль одобрен. Можно брать заявки" }),
   mod_rejected: (p) => ({ title: "ВЕЗУ — груз", body: p.reason ? `Нужно исправить профиль: ${p.reason}` : "Нужно исправить данные профиля" }),
+  support_reply: (p) => ({ title: "Ответ поддержки · ВЕЗУ — груз", body: String(p.body || "Новое сообщение от поддержки").slice(0, 140) }),
+  profile_ok: () => ({ title: "ВЕЗУ — груз", body: "Изменения в профиле одобрены" }),
+  profile_no: (p) => ({ title: "ВЕЗУ — груз", body: p.comment ? `Изменения в профиле отклонены: ${p.comment}` : "Изменения в профиле отклонены" }),
+  fix_request: (p) => ({ title: "ВЕЗУ — груз", body: p.reason ? `Админ просит исправить профиль: ${p.reason}` : "Админ просит исправить профиль" }),
 };
 
 function fmtPrice(n: unknown) {
@@ -153,7 +158,7 @@ async function tgForJob(client: ReturnType<typeof db>, jobId: string) {
 }
 
 // ---------- Telegram клиенту: ответ водителя / принятие / доставка / отмена водителем ----------
-const CLIENT_KINDS = new Set(["new_offer", "taken", "delivered", "reopened", "confirm_remind"]);
+const CLIENT_KINDS = new Set(["new_offer", "taken", "delivered", "reopened", "confirm_remind", "expired"]);
 export function tgClientText(t: Record<string, unknown>) {
   const kind = String(t.kind || "");
   const r = (t.request || {}) as Record<string, unknown>;
@@ -164,6 +169,7 @@ export function tgClientText(t: Record<string, unknown>) {
     taken: "✅ <b>Водитель принял вашу заявку и едет</b>",
     delivered: "📦 <b>Водитель отметил доставку — подтвердите</b>",
     confirm_remind: "⏰ <b>Напоминаем: подтвердите доставку</b>",
+    expired: "⚠️ <b>Водитель не отметил доставку за 12 часов, заявка закрыта</b>",
     reopened: "⚠️ <b>Водитель отменил. Заявка снова открыта</b>",
   };
   const lines = [head[kind] || "ВЕЗУ — груз"];
@@ -174,6 +180,7 @@ export function tgClientText(t: Record<string, unknown>) {
   }
   if (price) lines.push("💰 " + (kind === "new_offer" ? "Предлагает: " : "Цена: ") + price);
   if (kind === "reopened" && r.cancel_reason) lines.push("Причина: " + escH(String(r.cancel_reason).slice(0, 120)));
+  if (kind === "expired") lines.push("Если груз не доставлен — создайте заявку заново или напишите в поддержку.");
   const sum = [tonText(r.tonnage_kg), r.cargo ? escH(r.cargo) : "", r.city ? escH(r.city) : ""].filter(Boolean).join(" · ");
   if (sum) lines.push("", "Ваша заявка: " + sum);
   const route = [r.from_addr, r.to_addr].filter(Boolean).map((x) => escH(String(x).slice(0, 80))).join(" → ");
@@ -216,6 +223,33 @@ async function tgClientForJob(client: ReturnType<typeof db>, jobId: string) {
   await client.rpc("vg_internal_tgc_result", { p_send_id: t.send_id, p_result: okSend ? "ok" : ("err " + code), p_unbind: unbind });
   if (!okSend) console.log("tgc_send_fail", code);
   return 1;
+}
+
+// ---------- Telegram: ответ поддержки, решение по профилю, запрос «исправить» ----------
+const SUP_KINDS = new Set(["support_reply", "profile_ok", "profile_no", "fix_request"]);
+async function tgSupportForJob(client: ReturnType<typeof db>, jobId: string, kind: string) {
+  const { data, error } = await client.rpc("vg_internal_support_tg_target", { p_job_id: jobId });
+  if (error) { console.error("tgs_target", error.message); return { n: 0, sent: 0 }; }
+  const t = (data || {}) as { chats?: number[]; text?: string };
+  const chats = Array.isArray(t.chats) ? t.chats : [];
+  if (!chats.length || !t.text) return { n: 0, sent: 0 };
+  const tok = await tgToken(client);
+  if (!tok) return { n: chats.length, sent: 0 };
+  const label = kind === "support_reply" ? "Открыть чат поддержки" : "Открыть профиль";
+  const url = SITE + (kind === "support_reply" ? "?support=1" : "?profile=1&role=driver");
+  let sent = 0;
+  for (const chat of chats) {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chat, parse_mode: "HTML", text: t.text, disable_web_page_preview: true,
+          reply_markup: { inline_keyboard: [[{ text: label, url }]] } }),
+      });
+      const j = await r.json().catch(() => ({ ok: false }));
+      if (j.ok) sent++; else console.log("tgs_send_fail", j.error_code || 0);
+    } catch (_) { console.log("tgs_send_fail", 0); }
+  }
+  return { n: chats.length, sent };
 }
 
 async function sendOne(sub: Sub, payload: Record<string, unknown>) {
@@ -301,13 +335,14 @@ Deno.serve(async (req) => {
     const kind = String(job.kind || "");
     const payloadIn = (job.payload || {}) as Record<string, unknown>;
     const reqRow = (job.request || {}) as Record<string, unknown>;
-    const { data: subs, error: se } = await client.rpc("vg_internal_subs_for_job", { p_job_id: id });
+    const { data: subs, error: se } = await client.rpc(SUP_KINDS.has(kind) ? "vg_internal_subs_for_support" : "vg_internal_subs_for_job", { p_job_id: id });
     if (se) { console.error("subs", se); await client.rpc("vg_internal_mark_job", { p_id: id, p_result: { error: "subs" } }); continue; }
     const arr: Sub[] = Array.isArray(subs) ? subs : [];
     recipients += arr.length;
     const msgFn = TITLES[kind] || TITLES.new_request;
     const msg = msgFn({ ...payloadIn, price: fmtPrice(payloadIn.price_tenge ?? reqRow.agreed_price), request_status: payloadIn.request_status, auto: payloadIn.auto, n: payloadIn.n });
-    const url = (kind === "new_request" || kind === "feed_open") && job.request_id ? SITE + "?req=" + job.request_id + "&role=driver"
+    const url = SUP_KINDS.has(kind) ? SITE + (kind === "support_reply" ? "?support=1" : "?profile=1&role=driver")
+      : (kind === "new_request" || kind === "feed_open") && job.request_id ? SITE + "?req=" + job.request_id + "&role=driver"
       : CLIENT_KINDS.has(kind) && job.request_id ? SITE + "?role=client&creq=" + job.request_id : SITE;
     const payload = { title: msg.title, body: msg.body, url, kind, request_id: job.request_id };
     const results = [];
@@ -319,6 +354,9 @@ Deno.serve(async (req) => {
     let tgRes = { n: 0, sent: 0 };
     if (kind === "new_request" || kind === "feed_open") {
       try { tgRes = await tgForJob(client, id); } catch (e) { console.error("tg", (e as Error).message); }
+    }
+    if (SUP_KINDS.has(kind)) {
+      try { tgRes = await tgSupportForJob(client, id, kind); } catch (e) { console.error("tgs", (e as Error).message); }
     }
     if (CLIENT_KINDS.has(kind)) {
       try { tgRes = { n: await tgClientForJob(client, id), sent: 0 }; } catch (e) { console.error("tgc", (e as Error).message); }
