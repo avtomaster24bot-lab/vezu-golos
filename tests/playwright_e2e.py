@@ -143,6 +143,9 @@ def open_driver(p, drv_key):
 def fill_client_request(cli, *, cargo="мебель", price=10000, wait_q=""):
     goto(cli, wait_q)
     close_overlays(cli)
+    # дождаться первого экрана (в Firefox на живом сайте выбор роли рисуется не сразу)
+    cli.wait_for_selector("[data-role=client], [data-ton='3000'], [data-agree], [data-decline], .clock, #dodone, #dodeliver", timeout=30000)
+    close_overlays(cli)
     if cli.locator("[data-role=client]").count():
         cli.locator("[data-role=client]").click()
     close_overlays(cli)
