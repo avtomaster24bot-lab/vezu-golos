@@ -37,7 +37,7 @@
   var VG_KEEP = {
     'vg-key': 1, 'vg-dev': 1, 'vg-role': 1, 'vg-city': 1, 'vg-city-prompted': 1,
     'vg-muted': 1, 'vg-installed': 1, 'vg-push-asked': 1, 'vg-client-phone': 1, 'vg-state-v1': 1,
-    'vg-feed-seen': 1, 'vg-alerts-hide': 1, 'vg-tts-hint': 1, 'vg-brave-hint': 1, 'vg-tg-link': 1, 'vg-tgc-link': 1,
+    'vg-feed-seen': 1, 'vg-alerts-hide': 1, 'vg-pay-remind-day': 1, 'vg-tts-hint': 1, 'vg-brave-hint': 1, 'vg-tg-link': 1, 'vg-tgc-link': 1,
     'vg-consent': 1
   };
   function wipeJobLocal() {
@@ -225,6 +225,7 @@
     if (/need_reason/.test(m)) return 'Укажите короткую причину отмены';
     if (/bad_rating/.test(m)) return 'Поставьте оценку от 1 до 5';
     if (/forbidden/.test(m)) return 'Нельзя изменить эту заявку';
+    if (/unpaid/.test(m)) return 'Оплатите сервис, чтобы взять заявку';
     if (/not_approved/.test(m)) return 'Профиль ещё на проверке. Когда одобрим — можно брать заявки';
     if (/no_driver|need_photo/.test(m)) return 'Сначала закончите регистрацию и фото машины';
     if (/rate_limited/.test(m)) return 'Слишком много попыток. Попробуйте через час';
@@ -246,7 +247,7 @@
     });
   }
 
-  var APP_VER = 'v44';
+  var APP_VER = 'v45';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -900,15 +901,71 @@
   function subPriceFmt(n) {
     return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₸';
   }
+  /* Срок оплаты считаем по датам Asia/Almaty: «оплачено до 06.12» — последний рабочий день 06.12 */
+  function almDay(d) { return new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Almaty' }); }
+  function daysLeft(iso) {
+    if (!iso) return null;
+    var t = new Date(iso); if (isNaN(t.getTime())) return null;
+    var a = almDay(t).split('-'), b = almDay(Date.now()).split('-');
+    return Math.round((Date.UTC(+a[0], a[1] - 1, +a[2]) - Date.UTC(+b[0], b[1] - 1, +b[2])) / 86400000);
+  }
+  function payLeft() { return state.me ? daysLeft(state.me.paid_until) : null; }
+  function isUnpaid() { var l = payLeft(); return l !== null && l < 0; }
+  function dayWord(n) { n = Math.abs(n); var m = n % 100, k = n % 10; return (m > 10 && m < 20) ? 'дней' : (k === 1 ? 'день' : (k >= 2 && k <= 4 ? 'дня' : 'дней')); }
+  function leftText(l) {
+    if (l === null) return '';
+    if (l < 0) return 'просрочено ' + (-l) + ' ' + dayWord(l);
+    if (l === 0) return 'сегодня последний день';
+    return 'осталось ' + l + ' ' + dayWord(l);
+  }
   function subCardHtml() {
     var until = state.me && state.me.paid_until;
     var dateTxt = fmtPaidDate(until) || 'дата не указана';
-    return '<div class="sub-card" id="sub-card">' +
+    var l = daysLeft(until);
+    var warn = l !== null && l < 0 ? '<p class="err" id="sub-off">Сервис отключён: заявки видно, но взять их нельзя, пока не оплатите.</p>'
+      : (l !== null && l <= 3 ? '<p class="notice" id="sub-soon">Скоро оплата — не забудьте продлить.</p>' : '');
+    return '<div class="sub-card' + (l !== null && l <= 3 ? ' sub-warn' : '') + '" id="sub-card">' +
       '<p class="fld-lab">Подписка</p>' +
       '<p class="sub-until" id="sub-until">Оплачено до ' + esc(dateTxt) + '</p>' +
+      (l !== null ? '<p class="sub-left" id="sub-left">' + esc(leftText(l)) + '</p>' : '') + warn +
       '<button type="button" class="btn btn-grad btn-xl" id="paysvc">Оплатить сервис</button>' +
       '</div>';
   }
+  /* чип в шапке: ≤3 дней или не оплачено; раз в день — голос и всплывашка */
+  function updateSubChip() {
+    var c = $('subchip'); if (!c) return;
+    var l = state.role === 'driver' ? payLeft() : null;
+    if (l === null || l > 3) { c.hidden = true; return; }
+    c.hidden = false;
+    c.textContent = l < 0 ? '⛔ Не оплачено' : (l === 0 ? '⏰ Оплата сегодня' : '⏰ Оплата: ' + l + ' ' + dayWord(l));
+    c.classList.toggle('off', l < 0);
+    var day = almDay(Date.now());
+    if (ls('vg-pay-remind-day') !== day) {
+      ls('vg-pay-remind-day', day);
+      var t = l < 0 ? 'Сервис отключён, оплатите, чтобы брать заявки' : (l === 0 ? 'Сегодня последний день оплаты сервиса' : 'Оплата сервиса заканчивается: ' + leftText(l));
+      announce(t, t);
+    }
+  }
+  var subRefreshing = false;
+  function refreshPaid() {
+    if (state.role !== 'driver' || !state.me || !ls('vg-key') || subRefreshing) return;
+    subRefreshing = true;
+    rpc('vg_me', { p_key: driverKey() }).then(function (m) {
+      subRefreshing = false;
+      if (!m || !state.me) return;
+      var was = isUnpaid();
+      state.me.paid_until = m.paid_until;
+      updateSubChip();
+      if (was !== isUnpaid() && (state.screen === 'd-feed' || state.screen === 'd-profile')) render();
+    }).catch(function () { subRefreshing = false; });
+  }
+  setInterval(function () { if (!document.hidden) refreshPaid(); }, 60000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshPaid(); });
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest && e.target.closest('[data-pay-need]');
+    if (b) { e.preventDefault(); closeReqAlert(); openPaySheet(); }
+  });
+  function payNeedBtn() { return '<button type="button" class="btn btn-grad btn-xl" data-pay-need>Оплатите сервис, чтобы взять заявку</button>'; }
   function openPaySheet() {
     unlockAudio();
     var cfg = (window.VG_CFG && window.VG_CFG.SUBSCRIPTION) || {};
@@ -1100,6 +1157,7 @@
     $('sw-cli').classList.toggle('on', role === 'client');
     $('sw-drv').setAttribute('aria-pressed', role === 'driver' ? 'true' : 'false');
     $('sw-cli').setAttribute('aria-pressed', role === 'client' ? 'true' : 'false');
+    updateSubChip();
     var pb = $('profbtn');
     if (pb) {
       pb.hidden = role !== 'driver';
@@ -1115,6 +1173,7 @@
       rpc('vg_me', { p_key: driverKey() }).then(function (m) {
         if (gen !== roleGen || state.role !== 'driver') return;
         state.me = m;
+        updateSubChip();
         if (m && m.photo_path) refreshTg(false);
         rpc('vg_driver_active', { p_key: driverKey() }).then(function (w) {
           if (gen !== roleGen || state.role !== 'driver') return;
@@ -1423,7 +1482,9 @@
     if (r.cargo) lines.push(r.cargo);
     lines.push(priceFmt(r.price_tenge));
     var acts = '';
-    if (off && off.status === 'pending') {
+    if (isUnpaid()) {
+      acts = (off && off.status === 'pending' ? '<p class="status">Ждём ответа клиента на ' + esc(priceFmt(off.price_tenge)) + '</p>' : '') + payNeedBtn();
+    } else if (off && off.status === 'pending') {
       acts = '<p class="status">Ждём ответа клиента на ' + esc(priceFmt(off.price_tenge)) + '</p>' +
         '<button type="button" class="btn btn-card" data-counter="' + esc(r.id) + '">💬 Другая цена</button>' +
         '<button type="button" class="btn btn-warn" data-withdraw="' + esc(r.id) + '">Отозвать предложение</button>';
@@ -2576,8 +2637,9 @@
       '<p class="vg-alert-p">' + esc(priceFmt(r.price_tenge)) + '</p>' + (window.VGCalc ? VGCalc.line(r.id) : '') +
       (needTap ? '<button type="button" class="btn btn-card vg-alert-say" data-al-say>🔊 Озвучить</button>' : '') +
       '<div class="row-btns">' +
-      (r.price_tenge != null ? '<button type="button" class="btn btn-grad" data-al-take>✅ Беру за ' + esc(priceFmt(r.price_tenge)).replace(/ /g, '\u00a0') + '</button>' : '<button type="button" class="btn btn-grad" data-al-view>Посмотреть</button>') +
-      '<button type="button" class="btn btn-card" data-al-counter>💬 Своя цена</button></div>';
+      (isUnpaid() ? '<button type="button" class="btn btn-grad" data-pay-need>Оплатите сервис, чтобы взять заявку</button>' : '') +
+      (isUnpaid() ? '' : (r.price_tenge != null ? '<button type="button" class="btn btn-grad" data-al-take>✅ Беру за ' + esc(priceFmt(r.price_tenge)).replace(/ /g, '\u00a0') + '</button>' : '<button type="button" class="btn btn-grad" data-al-view>Посмотреть</button>')) +
+      (isUnpaid() ? '' : '<button type="button" class="btn btn-card" data-al-counter>💬 Своя цена</button>') + '</div>';
     document.body.appendChild(el);
     el.querySelector('[data-al-x]').addEventListener('click', closeReqAlert);
     var sayB = el.querySelector('[data-al-say]');
@@ -2586,7 +2648,7 @@
     if (tk) tk.addEventListener('click', function () { closeReqAlert(); takeReq(r.id, +r.price_tenge); });
     var vw = el.querySelector('[data-al-view]');
     if (vw) vw.addEventListener('click', function () { closeReqAlert(); state.focusReq = r.id; if (state.screen !== 'd-feed') go('d-feed', false); else focusFeedReq(); });
-    el.querySelector('[data-al-counter]').addEventListener('click', function () { closeReqAlert(); openCounter(r.id); });
+    var ctr = el.querySelector('[data-al-counter]'); if (ctr) ctr.addEventListener('click', function () { closeReqAlert(); openCounter(r.id); });
     clearTimeout(showReqAlert.t);
     showReqAlert.t = setTimeout(function () { if ($('vg-alert') === el) closeReqAlert(); }, 30000);
   }
@@ -2959,10 +3021,14 @@
       state.notice = '';
       go('d-offer', false);
       announce((again ? 'Новая цена ' : 'Цена ') + priceSay(r.price_tenge) + ' отправлена клиенту. Ждём ответа.');
-    }).catch(function (e) { state.err = e.message; loadFeed(); render(); });
+    }).catch(function (e) {
+      if (/unpaid|Оплатите сервис/.test(e.message || '')) { refreshPaid(); toast('Оплатите сервис, чтобы взять заявку'); openPaySheet(); return; }
+      state.err = e.message; loadFeed(); render();
+    });
   }
   function openCounter(id) {
     unlockAudio();
+    if (isUnpaid()) { toast('Оплатите сервис, чтобы взять заявку'); openPaySheet(); refreshPaid(); return; }
     var box = sheet('Своя цена',
       '<label class="fld"><span>Ваша цена, ₸</span><input class="inp" id="ctrp" inputmode="numeric" pattern="[0-9]*" placeholder="12 000"></label>' +
       '<div class="chips">' + PRICE_CHIPS.concat([12000]).filter(function (n, i, a) { return a.indexOf(n) === i; }).map(function (n) {
@@ -3080,7 +3146,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v44', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v45', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
@@ -3106,6 +3172,7 @@
           loadFeed();
           return;
         }
+        if (ev.data.kind === 'pay_remind' && state.role === 'driver') { refreshPaid(); openPaySheet(); return; }
         if (state.req) openActiveRequest(true);
       }
     });
@@ -3195,6 +3262,7 @@
   window.addEventListener('focus', function () { startTick(); startReqPoll(); startFeedPoll(); });
 
   function bootApp() {
+    if (/(^|[?&])pay=1(&|$)/.test(location.search)) setTimeout(function () { if (state.role === 'driver' && state.me) openPaySheet(); }, 2500);
     showInstallUi();
     var chip = $('citybtn'); if (getCity()) chip.textContent = getCity();
     ensureCity(function () {

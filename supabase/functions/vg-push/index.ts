@@ -60,6 +60,10 @@ const TITLES: Record<string, (p: Record<string, unknown>) => { title: string; bo
   support_reply: (p) => ({ title: "Ответ поддержки · ВЕЗУ — груз", body: String(p.body || "Новое сообщение от поддержки").slice(0, 140) }),
   profile_ok: () => ({ title: "ВЕЗУ — груз", body: "Изменения в профиле одобрены" }),
   profile_no: (p) => ({ title: "ВЕЗУ — груз", body: p.comment ? `Изменения в профиле отклонены: ${p.comment}` : "Изменения в профиле отклонены" }),
+  pay_remind: (p) => {
+    const d = Number(p.days);
+    return { title: "ВЕЗУ — груз", body: d < 0 ? "Сервис отключён, оплатите, чтобы брать заявки" : d === 0 ? "Сегодня последний день оплаты сервиса. Продлите, чтобы брать заявки" : `Оплата сервиса заканчивается через ${d} дн. Продлите, чтобы брать заявки` };
+  },
   fix_request: (p) => ({ title: "ВЕЗУ — груз", body: p.reason ? `Админ просит исправить профиль: ${p.reason}` : "Админ просит исправить профиль" }),
 };
 
@@ -226,17 +230,17 @@ async function tgClientForJob(client: ReturnType<typeof db>, jobId: string) {
 }
 
 // ---------- Telegram: ответ поддержки, решение по профилю, запрос «исправить» ----------
-const SUP_KINDS = new Set(["support_reply", "profile_ok", "profile_no", "fix_request"]);
+const SUP_KINDS = new Set(["support_reply", "profile_ok", "profile_no", "fix_request", "pay_remind"]);
 async function tgSupportForJob(client: ReturnType<typeof db>, jobId: string, kind: string) {
-  const { data, error } = await client.rpc("vg_internal_support_tg_target", { p_job_id: jobId });
+  const { data, error } = await client.rpc(kind === "pay_remind" ? "vg_internal_pay_tg_target" : "vg_internal_support_tg_target", { p_job_id: jobId });
   if (error) { console.error("tgs_target", error.message); return { n: 0, sent: 0 }; }
   const t = (data || {}) as { chats?: number[]; text?: string };
   const chats = Array.isArray(t.chats) ? t.chats : [];
   if (!chats.length || !t.text) return { n: 0, sent: 0 };
   const tok = await tgToken(client);
   if (!tok) return { n: chats.length, sent: 0 };
-  const label = kind === "support_reply" ? "Открыть чат поддержки" : "Открыть профиль";
-  const url = SITE + (kind === "support_reply" ? "?support=1" : "?profile=1&role=driver");
+  const label = kind === "support_reply" ? "Открыть чат поддержки" : kind === "pay_remind" ? "Оплатить сервис" : "Открыть профиль";
+  const url = SITE + (kind === "support_reply" ? "?support=1" : kind === "pay_remind" ? "?pay=1&role=driver" : "?profile=1&role=driver");
   let sent = 0;
   for (const chat of chats) {
     try {
@@ -340,8 +344,8 @@ Deno.serve(async (req) => {
     const arr: Sub[] = Array.isArray(subs) ? subs : [];
     recipients += arr.length;
     const msgFn = TITLES[kind] || TITLES.new_request;
-    const msg = msgFn({ ...payloadIn, price: fmtPrice(payloadIn.price_tenge ?? reqRow.agreed_price), request_status: payloadIn.request_status, auto: payloadIn.auto, n: payloadIn.n });
-    const url = SUP_KINDS.has(kind) ? SITE + (kind === "support_reply" ? "?support=1" : "?profile=1&role=driver")
+    const msg = msgFn({ ...payloadIn, price: fmtPrice(payloadIn.price_tenge ?? reqRow.agreed_price), request_status: payloadIn.request_status, auto: payloadIn.auto, n: payloadIn.n, days: payloadIn.days });
+    const url = SUP_KINDS.has(kind) ? SITE + (kind === "support_reply" ? "?support=1" : kind === "pay_remind" ? "?pay=1&role=driver" : "?profile=1&role=driver")
       : (kind === "new_request" || kind === "feed_open") && job.request_id ? SITE + "?req=" + job.request_id + "&role=driver"
       : CLIENT_KINDS.has(kind) && job.request_id ? SITE + "?role=client&creq=" + job.request_id : SITE;
     const payload = { title: msg.title, body: msg.body, url, kind, request_id: job.request_id };

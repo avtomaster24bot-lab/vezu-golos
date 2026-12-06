@@ -251,3 +251,10 @@ html.pd-locked,html.pd-locked body{overflow:hidden}
 .page-plain th{background:var(--card);color:var(--txt)}
 .page-plain .todo{border-bottom:1px dashed var(--mut)}
 .page-plain .mydata{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin:16px 0}
+
+/* Срок оплаты: чип в шапке и карточка */
+.subchip{display:block;width:min(520px,calc(100% - 32px));margin:8px auto 0;border:1px solid #8a5a1a;background:#3b2a12;color:#fff;border-radius:14px;min-height:44px;font-size:16px;font-weight:800}
+.subchip.off{border-color:#a13a4c;background:#3b1d24}
+.subchip[hidden]{display:none!important}
+.sub-card.sub-warn{border-color:#8a5a1a}
+.sub-left{margin:0;font-weight:800}

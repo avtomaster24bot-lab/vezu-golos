@@ -247,6 +247,39 @@
       return new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Almaty' });
     } catch (e) { return ''; }
   }
+  /* срок оплаты по датам Asia/Almaty: «до 06.12» — последний день 06.12 */
+  function payLeft(d) {
+    if (!d || !d.paid_until) return null;
+    var t = new Date(d.paid_until); if (isNaN(t.getTime())) return null;
+    function day(x) { return new Date(x).toLocaleDateString('en-CA', { timeZone: 'Asia/Almaty' }).split('-'); }
+    var a = day(t), b = day(Date.now());
+    return Math.round((Date.UTC(+a[0], a[1] - 1, +a[2]) - Date.UTC(+b[0], b[1] - 1, +b[2])) / 86400000);
+  }
+  function payBadge(d) {
+    var l = payLeft(d);
+    if (l === null) return '';
+    var cls = l < 0 ? 'rejected' : (l <= 3 ? 'pending' : 'approved');
+    var txt = l < 0 ? 'просрочено ' + (-l) + ' дн' : (l === 0 ? 'сегодня' : 'осталось ' + l + ' дн');
+    return '<span class="badge ' + cls + '" data-pay-left="' + l + '">💳 ' + txt + '</span>';
+  }
+  var PAYF = [['all', 'Все'], ['sort', 'По сроку оплаты'], ['soon', 'Скоро оплата'], ['off', 'Не оплачено']];
+  function payFilterList(list) {
+    var f = state.payf || 'all';
+    if (f === 'all') return list;
+    var withL = list.map(function (d) { return { d: d, l: payLeft(d) }; }).filter(function (x) { return x.l !== null; });
+    if (f === 'soon') withL = withL.filter(function (x) { return x.l >= 0 && x.l <= 3; });
+    if (f === 'off') withL = withL.filter(function (x) { return x.l < 0; });
+    withL.sort(function (a, b) { return a.l - b.l; });
+    return withL.map(function (x) { return x.d; });
+  }
+  function payFilterBar() {
+    var f = state.payf || 'all';
+    var n = { soon: 0, off: 0 };
+    state.drivers.forEach(function (d) { var l = payLeft(d); if (l === null) return; if (l < 0) n.off++; else if (l <= 3) n.soon++; });
+    return '<div class="admin-tabs" id="payf-bar">' + PAYF.map(function (x) {
+      return '<button type="button" class="btn ' + (f === x[0] ? 'btn-grad' : 'btn-card') + '" data-payf="' + x[0] + '">' + x[1] + (n[x[0]] ? ' <span class="tabn">' + n[x[0]] + '</span>' : '') + '</button>';
+    }).join('') + '</div>';
+  }
   function payIntentBadge(d) {
     var x = state.payIntents && state.payIntents[d.id];
     if (!x) return '';
@@ -275,7 +308,7 @@
   function driverCardHtml(d, withForm) {
     var reason = d.mod_reason ? '<p class="admin-meta">Комментарий: ' + esc(d.mod_reason) + '</p>' : '';
     var fix = d.fix ? '<p class="notice fixwait">✏️ Ждём исправления от водителя: ' + esc(d.fix.comment) + ' (' + esc(fmtDt(d.fix.at)) + ')</p>' : '';
-    var info = '<p class="admin-meta">' + [
+    var info = payBadge(d) + '<p class="admin-meta">' + [
       d.name ? esc(d.name) : '', d.car ? esc(d.car) : '',
       'Telegram: ' + (d.tg_bound ? 'подключён' : 'нет'),
       'Push: ' + (d.subs || 0),
@@ -459,9 +492,9 @@
     } else if (state.tab === 'changes') {
       body = state.changes.length ? state.changes.map(changeCardHtml).join('') : '<p class="admin-empty" id="changes-empty">Нет заявок на изменение профиля.</p>';
     } else if (state.tab === 'drivers') {
-      var drvList = filterByPhone(state.drivers, phoneOfDriver, state.search.drivers);
+      var drvList = payFilterList(filterByPhone(state.drivers, phoneOfDriver, state.search.drivers));
       var drvQ = !!searchDigits(state.search.drivers);
-      body = searchBox('drivers', drvList.length) + (drvList.length
+      body = payFilterBar() + searchBox('drivers', drvList.length) + (drvList.length
         ? drvList.slice(0, lim('drivers')).map(function (d) { return driverCardHtml(d, true); }).join('') + moreBtn('drivers', drvList.length)
         : ('<p class="admin-empty" id="drivers-empty">' + (drvQ ? 'Ничего не найдено' : 'Пока нет водителей.') + '</p>'));
     } else if (state.tab === 'requests') {
@@ -584,6 +617,9 @@
         render();
       });
     }
+    document.querySelectorAll('[data-payf]').forEach(function (b) {
+      b.addEventListener('click', function () { state.payf = b.getAttribute('data-payf'); render(); });
+    });
     document.querySelectorAll('[data-more]').forEach(function (b) {
       b.addEventListener('click', function () { LIMITS[b.getAttribute('data-more')] += 30; render(); });
     });
