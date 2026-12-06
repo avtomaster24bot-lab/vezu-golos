@@ -148,6 +148,10 @@
     body = String(body || '').replace(/\s+$/g, '');
     return (body ? body + '\n\n' : '') + foot;
   }
+  /* Начало сообщения в WhatsApp: откуда пишем и ссылка, дальше человек дописывает своё */
+  function waIntro(reqId, role) {
+    return 'Здравствуйте! Пишу из приложения ВЕЗУ — груз: ' + appReqUrl(reqId, role) + '\n\n';
+  }
   function waHref(phone, text) {
     var p = phoneDigits(phone);
     if (!p) return '#';
@@ -377,7 +381,7 @@
     });
   }
 
-  var APP_VER = 'v51';
+  var APP_VER = 'v52';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -1750,7 +1754,7 @@
       '<p>' + esc(tonLabel(d.tonnage_kg)) + (d.city ? ' · ' + esc(d.city) : '') + (tel ? ' · ' + esc(tel) : '') +
         (d.rating_n ? ' · ' + esc(starsHtml(d.rating_avg, d.rating_n)) : '') + '</p>' +
       (d.phone ? '<div class="row-btns"><a class="btn btn-call" href="tel:+' + esc(d.phone) + '">Позвонить</a>' +
-        '<a class="btn btn-wa" target="_blank" rel="noopener" href="' + esc(waHref(d.phone, waJoin('Здравствуйте! Пишу по заявке ВЕЗУ — груз.', opts.reqId || currentReqId(), 'driver'))) + '">WhatsApp</a></div>' : '') +
+        '<a class="btn btn-wa" target="_blank" rel="noopener" href="' + esc(waHref(d.phone, waIntro(opts.reqId || currentReqId(), 'driver'))) + '">WhatsApp</a></div>' : '') +
       '</article>';
   }
 
@@ -1869,7 +1873,7 @@
     h += '<article class="card-drv"><h2>' + esc(fmtPhone(t.client_phone)) + '</h2><p>' +
       esc(cargoPriceLine(t)) + (t.tonnage_kg ? ' · ' + esc(tonLabel(t.tonnage_kg)) : '') + '</p>' +
       (t.client_phone ? '<div class="row-btns"><a class="btn btn-call" href="tel:+' + esc(t.client_phone) + '">Позвонить</a>' +
-        '<a class="btn btn-wa" target="_blank" rel="noopener" href="' + esc(waHref(t.client_phone, waJoin('Здравствуйте! Пишу по заявке ВЕЗУ — груз.', t.id || currentReqId(), 'client'))) + '">WhatsApp</a></div>' : '') +
+        '<a class="btn btn-wa" target="_blank" rel="noopener" href="' + esc(waHref(t.client_phone, waIntro(t.id || currentReqId(), 'client'))) + '">WhatsApp</a></div>' : '') +
       '</article>';
     h += (window.VGCalc ? VGCalc.line(t.id) : '') + routeSlot(t.id);
     if (st === 'taken') h += '<button type="button" class="btn btn-grad btn-xl" id="dodeliver">Доставил</button>';
@@ -3499,7 +3503,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v51', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v52', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
