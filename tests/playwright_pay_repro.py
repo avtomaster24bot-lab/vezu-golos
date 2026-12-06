@@ -28,13 +28,23 @@ def main(tag="pay-repro", sw="block"):
         open_profile(pg)
         pg.locator("#paysvc").tap(); pg.wait_for_selector(".sheet", timeout=8000)
         pg.screenshot(path=f"{OUT}/{STAMP}-pay-{tag}-open.png")
-        for sel in ("#plan-month", "#plan-year"):
-            before = pg.evaluate("() => document.querySelector('.sheet .box').scrollHeight + '/' + innerHeight")
-            pg.locator(sel).tap(); pg.wait_for_timeout(400)
-            vis = pg.evaluate("""() => { const n=document.querySelector('#pay-soon'); if(!n) return 'no-note';
-              const r=n.getBoundingClientRect(); return JSON.stringify({hidden:n.hidden, top:Math.round(r.top), bottom:Math.round(r.bottom), vh:innerHeight, disp:getComputedStyle(n).display}); }""")
-            print(sel, "box/vh", before, "note", vis)
-        pg.screenshot(path=f"{OUT}/{STAMP}-pay-{tag}-after-plan.png")
+        import urllib.parse
+        for sel, want in (("#plan-month", "1 месяц (10 000 ₸)"), ("#plan-year", "1 год (95 000 ₸)")):
+            a = pg.locator(sel)
+            h = a.get_attribute("href"); tg = a.get_attribute("target")
+            txt = urllib.parse.unquote(h.split("text=", 1)[1])
+            assert h.startswith("https://wa.me/77714105797?text="), h
+            assert tg == "_blank" and want in txt and PLATE in txt and "Телефон:" in txt and "Имя:" in txt, txt
+            print(sel, "OK href/target/text:", txt.replace("\n", " | "))
+        # реальное нажатие: новая вкладка на wa.me
+        with ctx.expect_page(timeout=8000) as newp:
+            pg.locator("#plan-year").tap()
+        np_ = newp.value; print("NEW_TAB_URL", np_.url[:60])
+        np_.close()
+        pg.wait_for_timeout(800)
+        pg.screenshot(path=f"{OUT}/{STAMP}-pay-{tag}-after-tap.png")
+        pg.locator("#pay-copy-month").tap(); pg.wait_for_timeout(500)
+        print("TOAST", pg.locator("[role=status]").all_inner_texts())
         print("ERRORS", json.dumps(errs, ensure_ascii=False)[:1500])
         print("SHEET_STILL_OPEN", pg.locator(".sheet").count())
         ctx.close(); br.close()
