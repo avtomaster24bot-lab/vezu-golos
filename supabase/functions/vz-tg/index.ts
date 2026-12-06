@@ -1,7 +1,7 @@
 // ВЕЗУ: Telegram-бот @vezu_orders_bot — уведомления водителям и админу.
 // 1) Вебхук Telegram (заголовок X-Telegram-Bot-Api-Secret-Token = vz_tg_webhook_secret):
-//    /start <токен из кабинета> — привязать чат к визитке;
-//    /start admin_<токен из админки> — привязать Telegram админа (30 мин);
+//    /start <токен старого кабинета> — больше не привязывает; ответ со ссылкой на ВЕЗУ — груз;
+//    /start admin_<токен из админки ВЕЗУ — груз> — привязать Telegram админа (30 мин);
 //    /start vgsub_<токен> — водитель ВЕЗУ — груз включает заявки в Telegram (30 мин);
 //    /start vgc_<токен> — клиент ВЕЗУ — груз получает ответы водителей (привязка к устройству);
 //    callback: vgtgc:off / vgtgc:on — ответы водителей клиенту.
@@ -11,15 +11,15 @@
 //    ВЕЗУ — груз: reply админа на уведомление поддержки → ответ пользователю; vgpc:ok/no:<id> — изменение профиля;
 //    уведомления { type: "vg_support", msg }, { type: "vg_profile_change", change }, { type: "vg_undelivered", request } и { type: "vg_new_request", request, drivers, tg } — админу.
 // 2) Уведомление (заголовок x-vz-notify = vz_tg_notify_secret):
-//    { order, tier } — заказы водителям;
-//    { type: "admin_verify", card } — новая заявка админу;
-//    { type: "driver_verify", card, decide, note? } — решение водителю.
+//    Старый сайт ВЕЗУ (order/tier, admin_verify, driver_verify) больше не рассылается.
+//    Только события ВЕЗУ — груз (vg_*).
 // Секреты — в Supabase Vault, public.vz_tg_secrets() (только service_role).
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-// Платформа переехала: avtomaster24bot-lab.github.io/dogruz → /vezu/ (03.11.2026). Старый VZ_SITE, если задан, не используем.
-const SITE = "https://avtomaster24bot-lab.github.io/vezu/";
+// Старый сайт https://avtomaster24bot-lab.github.io/vezu/ от бота отключён (дек 2026).
+// Все кнопки и ссылки ведут в ВЕЗУ — груз.
 const GOLOS = "https://avtomaster24bot-lab.github.io/vezu-golos/";
+const OLD_SITE_OFF = { sent: 0, skipped: "old_site_disabled" as const };
 const CARGO: Record<string, string> = { move: "Переезд / мебель", appliance: "Бытовая техника", build: "Стройматериалы", trash: "Вывоз мусора", other: "Другое" };
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 
@@ -86,80 +86,19 @@ function chosenText(j: Record<string, unknown>) {
   return lines.join("\n");
 }
 
-async function notify(order: string, tier: string) {
-  const rpc = tier === "chosen" ? "vz_tg_chosen" : "vz_tg_job";
-  const args = tier === "chosen" ? { p_order: order } : { p_order: order, p_tier: tier };
-  const { data, error } = await db.rpc(rpc, args);
-  if (error || !data) return { sent: 0 };
-  const j = data as Record<string, unknown>, chats = (j.chats as number[]) ?? [];
-  const text = tier === "chosen" ? chosenText(j) : orderText(j);
-  let sent = 0;
-  for (const chat of chats) {
-    const r = await tg("sendMessage", { chat_id: chat, text, parse_mode: "HTML", disable_web_page_preview: true,
-      reply_markup: { inline_keyboard: [[{ text: "Открыть ленту заказов", url: SITE + "app.html#feed" }]] } });
-    if (r.ok) sent++;
-    else if (r.error_code === 403) await db.rpc("vz_tg_unbind_chat", { p_chat: chat });   // водитель заблокировал бота — забываем chat_id
-    await new Promise((res) => setTimeout(res, 40));
-  }
-  return { sent };
+async function notify(_order: string, _tier: string) {
+  console.log("old_site_disabled", "notify");
+  return OLD_SITE_OFF;
 }
 
-async function notifyAdmin(card: string) {
-  const { data: chat } = await db.rpc("vz_tg_admin_chat");
-  if (!chat) { console.log("admin telegram not linked, skip notify"); return { sent: 0, skipped: "not_linked" }; }
-  const { data: c } = await db.from("vz_cards").select("id, slug, phone, city, veh, data").eq("id", card).maybeSingle();
-  if (!c) return { sent: 0, skipped: "no_card" };
-  const { data: v } = await db.from("vz_verify_req").select("plate, created_at").eq("card_id", card).maybeSingle();
-  const d = (c.data ?? {}) as Record<string, unknown>;
-  const name = String(d.n ?? "Водитель");
-  const car = [d.c, d.w, c.veh].filter(Boolean).map(String);
-  const lines = [
-    "🪪 <b>Визитка на проверке</b>",
-    "👤 " + esc(name),
-    "📞 +" + esc(String(c.phone ?? "")),
-  ];
-  if (c.city) lines.push("🏙 " + esc(String(c.city)));
-  if (car.length) lines.push("🚚 " + esc(car.filter((x, i, a) => a.indexOf(x) === i).join(" · ")));
-  if (v && v.plate) lines.push("🔢 Госномер: " + esc(String(v.plate)));
-  const url = c.slug ? SITE + c.slug : SITE + "admin.html";
-  lines.push("", "Открыть визитку: " + url, "Список заявок: " + SITE + "admin.html");
-  const r = await tg("sendMessage", {
-    chat_id: chat,
-    text: lines.join("\n"),
-    parse_mode: "HTML",
-    disable_web_page_preview: true,
-    reply_markup: {
-      inline_keyboard: [
-        [
-          { text: "✅ Одобрить", callback_data: "admin:ok:" + card },
-          { text: "❌ Отклонить", callback_data: "admin:no:" + card },
-        ],
-        [{ text: "Открыть админку", url: SITE + "admin.html" }],
-      ],
-    },
-  });
-  if (!r.ok) { console.log("admin notify failed", r.error_code || r.description || "unknown"); return { sent: 0 }; }
-  return { sent: 1 };
+async function notifyAdmin(_card: string) {
+  console.log("old_site_disabled", "notifyAdmin");
+  return OLD_SITE_OFF;
 }
 
-async function notifyDriver(card: string, decide: string, note?: string) {
-  const { data: t } = await db.from("vz_tg").select("chat_id, enabled").eq("card_id", card).maybeSingle();
-  if (!t || !t.enabled || !t.chat_id) { console.log("driver telegram not linked, skip notify"); return { sent: 0, skipped: "not_linked" }; }
-  const okDecide = decide === "ok";
-  const text = okDecide
-    ? "✅ <b>Ваша визитка одобрена</b>\nЗначок «Одобрена» уже в приложении. Открыть визитку: " + SITE + "app.html#mycard"
-    : "✏️ <b>Визитку нужно исправить</b>\n" + esc((note || "Проверьте данные и фото машины, затем отправьте ещё раз.").slice(0, 200)) + "\nОткрыть: " + SITE + "app.html#mycard";
-  const r = await tg("sendMessage", {
-    chat_id: t.chat_id,
-    text,
-    parse_mode: "HTML",
-    disable_web_page_preview: true,
-    reply_markup: { inline_keyboard: [[{ text: "Моя визитка", url: SITE + "app.html#mycard" }]] },
-  });
-  if (r.ok) return { sent: 1 };
-  if (r.error_code === 403) await db.rpc("vz_tg_unbind_chat", { p_chat: t.chat_id });
-  console.log("driver notify failed", r.error_code || r.description || "unknown");
-  return { sent: 0 };
+async function notifyDriver(_card: string, _decide: string, _note?: string) {
+  console.log("old_site_disabled", "notifyDriver");
+  return OLD_SITE_OFF;
 }
 
 async function notifyGolosAdmin(driver: string) {
@@ -465,14 +404,13 @@ async function onUpdate(u: Record<string, any>) {
   const adminStart = text.match(/^\/start\s+admin_([a-f0-9]{32})$/i);
   if (adminStart) {
     const { data } = await db.rpc("vz_tg_admin_bind", { p_token: adminStart[1].toLowerCase(), p_chat: chat });
-    if (data) return tg("sendMessage", { chat_id: chat, text: "✅ Telegram админа ВЕЗУ подключён. Сюда будут приходить заявки на проверку визиток — можно одобрить или отклонить прямо в этом чате. Отключить — /stop" });
-    return tg("sendMessage", { chat_id: chat, text: "Ссылка устарела. Откройте админку ВЕЗУ → «Подключить Telegram админа» ещё раз (действует 30 минут)." });
+    if (data) return tg("sendMessage", { chat_id: chat, text: "✅ Telegram админа ВЕЗУ — груз подключён. Сюда будут приходить заявки на проверку из нового приложения. Отключить — /stop", reply_markup: { inline_keyboard: [[{ text: "Открыть админку", url: GOLOS + "admin.html" }]] } });
+    return tg("sendMessage", { chat_id: chat, text: "Ссылка устарела. Откройте админку ВЕЗУ — груз → «Подключить Telegram» ещё раз (действует 30 минут).", reply_markup: { inline_keyboard: [[{ text: "Открыть админку", url: GOLOS + "admin.html" }]] } });
   }
   const start = text.match(/^\/start(?:\s+([a-f0-9]{32}))?$/i);
   if (start && start[1]) {
-    const { data } = await db.rpc("vz_tg_bind", { p_token: start[1].toLowerCase(), p_chat: chat });
-    if (data) return tg("sendMessage", { chat_id: chat, parse_mode: "HTML", text: `✅ Готово! Telegram подключён к визитке <b>${esc((data as any).name || "водителя")}</b>.\nНовые заказы из ленты ВЕЗУ будут приходить сюда. Города можно выбрать в кабинете. Отключить — /stop` });
-    return tg("sendMessage", { chat_id: chat, text: "Ссылка устарела. Откройте кабинет ВЕЗУ → «Уведомления в Telegram» → «Подключить» ещё раз." });
+    // Старый кабинет ВЕЗУ: больше не привязываем chat_id к визитке.
+    return tg("sendMessage", { chat_id: chat, text: "Этот бот больше не подключается к старому сайту ВЕЗУ. Заявки и ответы — в новом приложении «ВЕЗУ — груз».", reply_markup: { inline_keyboard: [[{ text: "Открыть ВЕЗУ — груз", url: GOLOS }]] } });
   }
   if (/^\/stop\b/i.test(text)) {
     const { data: adm } = await db.rpc("vz_tg_admin_unbind", { p_chat: chat });
@@ -483,10 +421,10 @@ async function onUpdate(u: Record<string, any>) {
     try { const r = await db.rpc("vg_internal_tgc_toggle", { p_chat: chat, p_on: false }); vgcOff = !!r.data; } catch (_) { /* ignore */ }
     if (vgcOff && !vgOff && !adm && !data) return tg("sendMessage", { chat_id: chat, text: "🔕 Ответы водителей ВЕЗУ — груз больше не приходят в Telegram.", reply_markup: { inline_keyboard: [[{ text: "🔔 Включить снова", callback_data: "vgtgc:on" }]] } });
     if (vgOff && !adm && !data) return tg("sendMessage", { chat_id: chat, text: "🔕 Заявки ВЕЗУ — груз больше не приходят в Telegram. Включить снова — в приложении: Профиль → «Получать заявки в Telegram».", reply_markup: { inline_keyboard: [[{ text: "🔔 Включить снова", callback_data: "vgtg:on" }]] } });
-    if (adm) return tg("sendMessage", { chat_id: chat, text: "Telegram админа отключён. Заявки больше не будут приходить в этот чат. Подключить снова можно в админке." });
-    return tg("sendMessage", { chat_id: chat, text: data ? "Уведомления отключены, ваш Telegram отвязан от визитки." : "Этот Telegram не был подключён к визитке." });
+    if (adm) return tg("sendMessage", { chat_id: chat, text: "Telegram админа отключён. Подключить снова — в админке ВЕЗУ — груз.", reply_markup: { inline_keyboard: [[{ text: "Открыть админку", url: GOLOS + "admin.html" }]] } });
+    return tg("sendMessage", { chat_id: chat, text: data ? "Уведомления старого сайта отключены." : "Этот Telegram не был подключён.", reply_markup: { inline_keyboard: [[{ text: "Открыть ВЕЗУ — груз", url: GOLOS }]] } });
   }
-  return tg("sendMessage", { chat_id: chat, text: "Это бот уведомлений ВЕЗУ. Водитель подключает его в кабинете визитки: " + SITE + "app.html#settings. Админ — в админке. Отключить — /stop" });
+  return tg("sendMessage", { chat_id: chat, text: "Это бот уведомлений «ВЕЗУ — груз». Водитель и клиент подключают его в приложении. Админ — команда /admin. Отключить — /stop", reply_markup: { inline_keyboard: [[{ text: "Открыть ВЕЗУ — груз", url: GOLOS }]] } });
 }
 
 Deno.serve(async (req) => {
