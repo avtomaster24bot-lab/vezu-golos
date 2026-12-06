@@ -36,10 +36,19 @@
 .sent-ok{margin:0 0 12px}
 
 
-/* v50: тоннажи, которые есть в городе */
-.ton-flag{display:block;font-weight:600;font-size:13px;margin-top:4px;opacity:.9}
-.ton-ok .ton-flag{color:#9ee6b5}
-.ton-miss .ton-flag{color:#f6c36a}
+/* v51: «есть машины» зелёным, «пока нет машин» красным — ярко на фиолетовой кнопке и в выборе.
+   Специфичность выше, чем у .tons .btn small { color: var(--mut) }, плюс -webkit-text-fill-color. */
+.ton-flag{font-weight:800;font-size:14px;letter-spacing:.02em;text-shadow:0 1px 2px rgba(0,0,0,.65)}
+.tons .btn small.ton-flag.ok,
+.tons .btn.on small.ton-flag.ok,
+.tons .btn.ton-ok small.ton-flag{
+  color:#2CFF88;-webkit-text-fill-color:#2CFF88
+}
+.tons .btn small.ton-flag.miss,
+.tons .btn.on small.ton-flag.miss,
+.tons .btn.ton-miss small.ton-flag{
+  color:#FF4455;-webkit-text-fill-color:#FF4455
+}
 .cap-hint{margin:8px 0 10px;color:#cde9d6;font-size:16px}
 .cap-hint.cap-none{color:#f6c36a}
 .cap-actions{display:flex;flex-direction:column;gap:8px;margin:12px 0 0}

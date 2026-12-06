@@ -38,7 +38,7 @@
     'vg-key': 1, 'vg-dev': 1, 'vg-role': 1, 'vg-city': 1, 'vg-city-prompted': 1,
     'vg-muted': 1, 'vg-installed': 1, 'vg-push-asked': 1, 'vg-client-phone': 1, 'vg-state-v1': 1,
     'vg-feed-seen': 1, 'vg-alerts-hide': 1, 'vg-pay-remind-day': 1, 'vg-tts-hint': 1, 'vg-brave-hint': 1, 'vg-tg-link': 1, 'vg-tgc-link': 1,
-    'vg-consent': 1
+    'vg-consent': 1, 'vg-rate-dismissed': 1
   };
   function wipeJobLocal() {
     ls('vg-active-req', null);
@@ -51,8 +51,42 @@
   }
   function isLiveRequest(r) {
     if (!r || !r.id || r.stale) return false;
-    if (r.status === 'cancelled' || r.status === 'expired') return false;
-    return r.status === 'open' || r.status === 'taken' || r.status === 'delivered' || r.status === 'done';
+    if (r.status === 'cancelled' || r.status === 'expired' || r.status === 'done') return false;
+    return r.status === 'open' || r.status === 'taken' || r.status === 'delivered';
+  }
+  function activeFrom(r) {
+    if (!r) return null;
+    if (r.active && r.active.id) return r.active;
+    if (isLiveRequest(r)) return r;
+    return null;
+  }
+  function rateFrom(r) {
+    if (!r) return null;
+    if (r.rate && r.rate.id) return r.rate;
+    if (r.status === 'done' && !r.rating && r.id) return r;
+    return null;
+  }
+  function isRateDismissed(id) {
+    var a = ls('vg-rate-dismissed') || [];
+    return !!id && a.indexOf(id) >= 0;
+  }
+  function dismissRate(id) {
+    if (!id) { ls('vg-rate-pending', null); return; }
+    var a = ls('vg-rate-dismissed') || [];
+    if (a.indexOf(id) < 0) a.push(id);
+    if (a.length > 20) a = a.slice(-20);
+    ls('vg-rate-dismissed', a);
+    ls('vg-rate-pending', null);
+  }
+  function needsRate(r) {
+    return !!(r && r.id && r.status === 'done' && !r.rating && !r.stale && !isRateDismissed(r.id));
+  }
+  function armRateOffer(r) {
+    state.req = r;
+    if (r && r.driver) state.match = r.driver;
+    state.reqStatus = 'done';
+    ls('vg-rate-pending', { id: r.id });
+    persistActive();
   }
   function purgeStaleLocal() {
     try {
@@ -146,12 +180,44 @@
     if (names.length === 1) return names[0];
     return names.slice(0, -1).join(', ') + ' и ' + names[names.length - 1];
   }
+  var CITY_PREP = {
+    'Караганда': 'Караганде', 'Алматы': 'Алматы', 'Астана': 'Астане', 'Шымкент': 'Шымкенте',
+    'Актобе': 'Актобе', 'Тараз': 'Таразе', 'Павлодар': 'Павлодаре', 'Усть-Каменогорск': 'Усть-Каменогорске',
+    'Семей': 'Семее', 'Атырау': 'Атырау', 'Костанай': 'Костанае', 'Кызылорда': 'Кызылорде',
+    'Уральск': 'Уральске', 'Петропавловск': 'Петропавловске', 'Актау': 'Актау', 'Туркестан': 'Туркестане',
+    'Кокшетау': 'Кокшетау', 'Талдыкорган': 'Талдыкоргане', 'Экибастуз': 'Экибастузе', 'Темиртау': 'Темиртау',
+    'Сарань': 'Сарани', 'Балхаш': 'Балхаше', 'Жезказган': 'Жезказгане', 'Риддер': 'Риддере',
+    'Конаев': 'Конаеве', 'Каскелен': 'Каскелене', 'Степногорск': 'Степногорске', 'Жанаозен': 'Жанаозене',
+    'Талгар': 'Талгаре', 'Тестополь-ВЕЗУ': 'Тестополе-ВЕЗУ'
+  };
+  function cityPrep(city) {
+    city = String(city || '').trim();
+    if (!city || city === 'вашем городе' || city === 'городе') return city || 'вашем городе';
+    if (CITY_PREP[city]) return CITY_PREP[city];
+    var dash = city.indexOf('-');
+    if (dash > 0) {
+      var a = city.slice(0, dash), b = city.slice(dash + 1);
+      if (/^Усть$/i.test(a) || /^Ново$/i.test(a)) return a + '-' + cityPrep(b);
+      return cityPrep(a) + '-' + b;
+    }
+    if (/поль$/i.test(city)) return city.slice(0, -1) + 'е';
+    if (/[еёиыуюоэ]$/i.test(city)) return city;
+    if (/[ая]$/i.test(city)) return city.slice(0, -1) + 'е';
+    if (/[нмс]ь$/i.test(city)) return city.slice(0, -1) + 'и';
+    if (/ь$/i.test(city)) return city.slice(0, -1) + 'е';
+    if (/й$/i.test(city)) return city.slice(0, -1) + 'е';
+    return city + 'е';
+  }
+  function inCity(city, start) {
+    var s = 'в ' + cityPrep(city || 'вашем городе');
+    return start ? (s.charAt(0).toUpperCase() + s.slice(1)) : s;
+  }
   function capMismatchText(city, want, cap) {
     city = city || (cap && cap.city) || getCity() || 'вашем городе';
     var list = capListPhrase(cap);
     var wantL = String(tonLabel(want) || (want + ' кг')).replace(/^До\s+/i, '');
-    if (!list) return 'В ' + city + ' сейчас нет подключённых водителей. Заявку увидят, как только они появятся. Администратор уведомлён.';
-    return 'В ' + city + ' сейчас есть машины ' + list + '. На ' + wantL + ' пока нет.';
+    if (!list) return inCity(city, true) + ' сейчас нет подключённых водителей. Заявку увидят, как только они появятся. Администратор уведомлён.';
+    return inCity(city, true) + ' сейчас есть машины ' + list + '. На ' + wantL + ' пока нет.';
   }
   function loadCityCap(rerender) {
     var c = getCity();
@@ -311,7 +377,7 @@
     });
   }
 
-  var APP_VER = 'v50';
+  var APP_VER = 'v51';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -1391,6 +1457,8 @@
       });
     } else if (hasStoredRequest()) {
       openActiveRequest(speakIt);
+    } else if (needsRate(state.req)) {
+      openRateOffer(speakIt);
     } else go('c-tons', speakIt);
   }
 
@@ -1423,8 +1491,8 @@
       'c-tons': (function () {
         var base = 'Какой тоннаж нужен? Чем больше тоннаж, тем дороже услуга.';
         var cap = state.cityCap, city = getCity() || (cap && cap.city);
-        if (cap && cap.drivers > 0 && capListPhrase(cap)) return base + ' В ' + city + ' сейчас есть машины ' + capListPhrase(cap) + '.';
-        if (cap && cap.drivers === 0) return base + ' В ' + (city || 'вашем городе') + ' сейчас нет подключённых водителей.';
+        if (cap && cap.drivers > 0 && capListPhrase(cap)) return base + ' ' + inCity(city, true) + ' сейчас есть машины ' + capListPhrase(cap) + '.';
+        if (cap && cap.drivers === 0) return base + ' ' + inCity(city || 'вашем городе', true) + ' сейчас нет подключённых водителей.';
         return base;
       })(),
       'c-cargo': 'Что везти? Мебель, стройматериалы, переезд, техника или свой вариант. Можно пропустить.',
@@ -1480,16 +1548,16 @@
     var hint = '';
     if (cap) {
       if (cap.drivers > 0 && capListPhrase(cap)) {
-        hint = '<p class="cap-hint" id="cap-hint">Сейчас в ' + esc(getCity() || cap.city || 'городе') + ' есть машины ' + esc(capListPhrase(cap)) + '.</p>';
+        hint = '<p class="cap-hint" id="cap-hint">Сейчас ' + esc(inCity(getCity() || cap.city || 'городе')) + ' есть машины ' + esc(capListPhrase(cap)) + '.</p>';
       } else if (cap.drivers === 0) {
-        hint = '<p class="cap-hint cap-none" id="cap-hint">В ' + esc(getCity() || cap.city || 'городе') + ' сейчас нет подключённых водителей.</p>';
+        hint = '<p class="cap-hint cap-none" id="cap-hint">' + esc(inCity(getCity() || cap.city || 'городе', true)) + ' сейчас нет подключённых водителей.</p>';
       }
     }
     return '<div class="tons stack">' + TONS.map(function (t) {
       var miss = cap && cap.drivers > 0 && !capHas(cap, t.kg);
       var ok = cap && capHas(cap, t.kg);
       return '<button type="button" class="btn btn-card btn-xl' + (selected === t.kg ? ' on' : '') + (miss ? ' ton-miss' : '') + (ok ? ' ton-ok' : '') + '" data-ton="' + t.kg + '">' +
-        esc(t.label) + (miss ? '<small class="ton-flag">пока нет машин</small>' : (ok ? '<small class="ton-flag">есть машины</small>' : '')) + '</button>';
+        esc(t.label) + (miss ? '<small class="ton-flag miss">пока нет машин</small>' : (ok ? '<small class="ton-flag ok">есть машины</small>' : '')) + '</button>';
     }).join('') + '</div>' + hint + '<p class="caption">Чем больше тоннаж, тем дороже услуга</p>';
   }
   function confirmSay() {
@@ -1771,11 +1839,14 @@
     var h = '<h1>' + title + '</h1>' + lead + '<p class="lead">' + esc(cargoPriceLine(r)) + '</p>' + driverCard(d);
     if (st === 'delivered') h += '<button type="button" class="btn btn-grad btn-xl" id="dodone">✅ Выполнено</button>';
     if (st === 'done' && !r.rating) {
-      h += '<p class="lead">Оценка водителя, по желанию</p><div class="stars">' +
+      h += '<p class="lead">Оценить водителя, по желанию</p><div class="stars" id="ratestars">' +
         [1,2,3,4,5].map(function (n) { return '<button type="button" class="qchip star" data-star="' + n + '">' + '⭐'.repeat(n) + '</button>'; }).join('') +
-        '</div><button type="button" class="btn btn-glass" id="skiprate">Пропустить</button>';
+        '</div><button type="button" class="btn btn-glass" id="skiprate">Закрыть / Новая заявка</button>';
     }
-    if (st === 'done' && r.rating) h += '<p class="notice">Ваша оценка: ' + '⭐'.repeat(r.rating) + '</p>';
+    if (st === 'done' && r.rating) {
+      h += '<p class="notice">Ваша оценка: ' + '⭐'.repeat(r.rating) + '</p>' +
+        '<button type="button" class="btn btn-grad btn-xl" id="skiprate">Закрыть / Новая заявка</button>';
+    }
     if (st === 'taken' || st === 'delivered') h += '<button type="button" class="btn btn-warn btn-xl" id="cancelreq">Отменить</button>';
     return h;
   }
@@ -2046,12 +2117,12 @@
     var deliv = $('dodeliver'); if (deliv) deliv.addEventListener('click', markDelivered);
     var doneb = $('dodone'); if (doneb) doneb.addEventListener('click', confirmDone);
     var newexp = $('newafterexp'); if (newexp) newexp.addEventListener('click', function () {
-      wipeJobLocal(); state.req = null; state.match = null; state.reqStatus = ''; go('c-tons', false);
+      dismissRate(state.req && state.req.id); wipeJobLocal(); state.req = null; state.match = null; state.reqStatus = ''; go('c-tons', false);
     });
     document.querySelectorAll('[data-star]').forEach(function (b) {
       b.addEventListener('click', function () { rateDriver(+b.getAttribute('data-star')); });
     });
-    var skipr = $('skiprate'); if (skipr) skipr.addEventListener('click', function () { clearActive(''); go(state.role === 'driver' ? 'd-feed' : 'c-tons', false); if (state.role === 'driver') loadFeed(); });
+    var skipr = $('skiprate'); if (skipr) skipr.addEventListener('click', function () { unlockAudio(); dismissRate(state.req && state.req.id); clearActive(''); go(state.role === 'driver' ? 'd-feed' : 'c-tons', false); if (state.role === 'driver') loadFeed(); });
     document.querySelectorAll('[data-cargo]').forEach(function (b) {
       b.addEventListener('click', function () { pickCargo(b.getAttribute('data-cargo')); });
     });
@@ -2310,7 +2381,7 @@
   function renderBanner() {
     var el = $('reqban'); if (!el) return;
     el.classList.remove('reqban-chip');
-    var live = state.req && state.req.id && !state.req.stale && state.req.status !== 'cancelled';
+    var live = isLiveRequest(state.req);
     if (state.role === 'driver' && isActiveWork(state.taken)) {
       el.hidden = false;
       el.textContent = state.taken.status === 'delivered' ? 'Ждём подтверждения · автозакрытие через ' + confirmLeftMin(state.taken) + ' мин' : (shouldHintTake(state.taken) ? takeHintText(state.taken) : 'У вас заявка · В работе');
@@ -2328,12 +2399,18 @@
       else el.textContent = 'Вы ждёте машину →';
       return;
     }
-    if (!live) { el.hidden = true; el.textContent = ''; return; }
+    if (!live) {
+      if (needsRate(state.req) && state.screen !== 'c-match') {
+        el.hidden = false;
+        el.textContent = 'Оцените водителя, если хотите';
+        return;
+      }
+      el.hidden = true; el.textContent = ''; return;
+    }
     var n = (state.offers || []).length;
     var st = state.req.status;
     var text;
     if (st === 'delivered') text = 'У вас активная заявка · подтвердите доставку';
-    else if (st === 'done') text = state.req.rating ? 'У вас заявка · выполнена' : 'У вас активная заявка · оцените водителя';
     else if (st === 'taken' || state.match) text = 'У вас активная заявка · В работе';
     else if (st === 'open' && (state.req.wasWork || state.req.cancelled_by === 'driver')) text = 'Водитель отменил · выберите, что делать';
     else if (n) text = 'У вас активная заявка · ' + offerWord(n);
@@ -2492,35 +2569,49 @@
     startReqPoll();
     previewClientRequest(false);
     rpc('vg_request_get', { p_dev: devToken(), p_id: state.req.id }).then(function (r) {
-      if (isUndeliveredClosed(r)) { applyRequest(r, { open: true, speak: speakIt !== false }); return; }
-      if (!isLiveRequest(r)) { wipeJobLocal(); state.req = null; go('c-tons', speakIt); return; }
+      if (needsRate(r)) { armRateOffer(r); go('c-match', speakIt); return; }
+      if (isUndeliveredClosed(r) || !isLiveRequest(r)) { wipeJobLocal(); state.req = null; go('c-tons', speakIt); return; }
       applyRequest(r, { open: true, speak: speakIt !== false });
+    }).catch(function () { wipeJobLocal(); state.req = null; go('c-tons', speakIt); });
+  }
+  function openRateOffer(speakIt) {
+    markRole('client');
+    if (!state.req || !state.req.id) { go('c-tons', speakIt); return; }
+    if (state.match || (state.req && state.req.driver)) {
+      go('c-match', speakIt);
+      return;
+    }
+    rpc('vg_request_get', { p_dev: devToken(), p_id: state.req.id }).then(function (r) {
+      if (!needsRate(r)) { dismissRate(state.req && state.req.id); wipeJobLocal(); state.req = null; go('c-tons', speakIt); return; }
+      armRateOffer(r);
+      go('c-match', speakIt);
     }).catch(function () { wipeJobLocal(); state.req = null; go('c-tons', speakIt); });
   }
   function restoreActive() {
     return rpc('vg_client_active', { p_dev: devToken() }).then(function (r) {
       var saved = ls('vg-active-req');
-      if (isUndeliveredClosed(r)) {
-        state.req = r;
-        applyRequest(r, { fromVisible: tabOpen(), open: true });
-      } else if (isLiveRequest(r)) {
-        state.req = r;
-        setTickFrom(r);
-        if (!state.tick && saved && saved.id === r.id && saved.tick) state.tick = saved.tick;
+      var live = activeFrom(r);
+      var rate = rateFrom(r);
+      if (isLiveRequest(live)) {
+        state.req = live;
+        setTickFrom(live);
+        if (!state.tick && saved && saved.id === live.id && saved.tick) state.tick = saved.tick;
         if (!state.tick) state.tick = Date.now();
-        state.waitExpired = waitLeft() <= 0 || !!(saved && saved.id === r.id && saved.waitExpired);
-        if (saved && saved.id === r.id) {
-          state.tons = saved.tons || r.tonnage_kg || 0;
-          state.cargo = saved.cargo || r.cargo || '';
+        state.waitExpired = waitLeft() <= 0 || !!(saved && saved.id === live.id && saved.waitExpired);
+        if (saved && saved.id === live.id) {
+          state.tons = saved.tons || live.tonnage_kg || 0;
+          state.cargo = saved.cargo || live.cargo || '';
           if (saved.price !== undefined) state.price = saved.price;
           if (saved.wasWork) state.req.wasWork = true;
         } else {
-          state.tons = r.tonnage_kg || 0;
-          state.cargo = r.cargo || '';
-          state.price = r.price_tenge;
+          state.tons = live.tonnage_kg || 0;
+          state.cargo = live.cargo || '';
+          state.price = live.price_tenge;
         }
         persistActive();
-        applyRequest(r, { fromVisible: tabOpen(), open: false });
+        applyRequest(live, { fromVisible: tabOpen(), open: false });
+      } else if (needsRate(rate)) {
+        armRateOffer(rate);
       } else {
         wipeJobLocal();
         state.req = null;
@@ -2648,10 +2739,11 @@
     unlockAudio();
     if (!state.req || !state.req.id) return;
     rpc('vg_rate_request', { p_dev: devToken(), p_id: state.req.id, p_stars: stars }).then(function (r) {
-      if (state.req) state.req.rating = stars;
-      persistActive();
-      render();
+      dismissRate(state.req && state.req.id);
+      clearActive('');
+      toast('Спасибо за оценку');
       speak('Спасибо за оценку');
+      go('c-tons', false);
     }).catch(function (e) { state.err = e.message; render(); });
   }
   function b64urlToBytes(s) {
@@ -2730,6 +2822,7 @@
       if (r.delivered_at) state.req.delivered_at = r.delivered_at;
       state.req.wasWork = true;
     }
+    if (needsRate(state.req)) ls('vg-rate-pending', { id: state.req.id });
     persistActive();
     renderBanner();
     if (state.role === 'client' || ['c-wait','c-offer','c-list','c-match'].indexOf(state.screen) >= 0 || optsOpen(r)) {
@@ -3406,7 +3499,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v50', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v51', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
