@@ -31,6 +31,7 @@ WRAP = r"""
   function log(){ var a = Array.prototype.slice.call(arguments); a.unshift(Date.now()-T0); window.__L.push(a); }
   window.__recMode = 'real'; window.__recText = [];
   var ss = window.speechSynthesis;
+  ss.getVoices = function(){ return [{name:'Google русский', lang:'ru-RU', localService:false, default:true, voiceURI:'g'}]; };
   var oSpeak = ss.speak.bind(ss), oCancel = ss.cancel.bind(ss);
   ss.speak = function(u){ log('speak', String(u.text).slice(0,50), window.__vgRec || 'idle',
       navigator.userActivation ? navigator.userActivation.isActive : null); return oSpeak(u); };
@@ -230,13 +231,13 @@ def main():
         if errs: raise SystemExit("JS errors: " + "\n".join(errs))
         ctx.close(); br.close()
 
-        # 9) нет русского голоса → не говорим чужим, одна подсказка «откройте в Chrome»
+        # 9) нет русского голоса → не говорим чужим, одна подсказка с шагами установки
         br, ctx, page, errs = launch(p, VOICES % json.dumps("noru"), clear_hints=True)
         goto(page); page.wait_for_timeout(3200)
         title = page.inner_text(".sheet h2") if page.locator(".sheet h2").count() else ""
         body = page.inner_text(".sheet") if page.locator(".sheet").count() else ""
         print("NO-RU sheet:", title, "|", body[:160].replace("\n", " "))
-        assert "Нет русского голоса" in title and "откройте в Chrome" in body, body
+        assert "Нет русского голоса" in title and "Язык и ввод" in body, body
         href = page.get_attribute("#tts-chrome", "href")
         assert href.startswith("intent://") and "package=com.android.chrome" in href, href
         shot(page, "no-ru-voice-hint")

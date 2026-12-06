@@ -23,7 +23,7 @@ STAMP = datetime.now(TZ).strftime("%Y%m%d-%H%M")
 OUT = os.environ.get("VG_SHOTS", "/workspace/vezu-golos/tests/screenshots/live")
 os.makedirs(OUT, exist_ok=True)
 assert E.CITY == "Тестополь-ВЕЗУ"
-WANT_VER = os.environ.get("VG_VER", "v30")
+WANT_VER = os.environ.get("VG_VER", "v49")
 UA = ("Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/131.0.0.0 Mobile Safari/537.36")
 SHOTS = []
@@ -32,6 +32,7 @@ WRAP = r"""
 (function(){
   window.__sp = []; window.__ev = []; var T0 = Date.now();
   var ss = window.speechSynthesis; if (!ss) return;
+  ss.getVoices = function(){ return [{name:'Google русский', lang:'ru-RU', localService:false, default:true, voiceURI:'g'}]; };
   var oSpeak = ss.speak.bind(ss), oCancel = ss.cancel.bind(ss);
   ss.speak = function(u){
     var ua = navigator.userActivation;
@@ -90,23 +91,25 @@ def readback_calls(page, since):
         return None, []
     grp = [cs[i]]
     for c in cs[i+1:]:
-        if c["t"] - grp[-1]["t"] > 30: break
+        if c["t"] - grp[-1]["t"] > 30000: break
         grp.append(c)
     return " ".join(c["text"] for c in grp), grp
 
 
 MUST = ["Проверьте заявку.", "Город: Тестополь-ВЕЗУ.", "Тоннаж: до трёх тонн.", "Что везти: мебель.",
-        "Телефон: 7 7 0 0 0 9 1 3", "Если всё верно — отправьте."]
+        "Телефон: 7 7 0 0 0 9 1 3", "Если всё верно, отправьте."]
 
 
 def assert_readback(page, since, label, gesture=True, extra=()):
-    page.wait_for_timeout(300)
-    full, grp = readback_calls(page, since)
+    for _ in range(80):  # настоящий движок без голосов не шлёт onend — очередь идёт по сторожевому таймеру
+        page.wait_for_timeout(500)
+        full, grp = readback_calls(page, since)
+        if full and all(m in full for m in list(MUST) + list(extra)): break
     if not full:
         raise SystemExit(f"[{label}] no readback speak(): {json.dumps(calls(page)[since:], ensure_ascii=False)}")
     miss = [m for m in list(MUST) + list(extra) if m not in full]
     if miss: raise SystemExit(f"[{label}] missing {miss}: {full}")
-    if gesture and not all(c["active"] for c in grp):
+    if gesture and not grp[0]["active"]:
         raise SystemExit(f"[{label}] speak() outside user gesture: {json.dumps(grp, ensure_ascii=False)}")
     if not all(c["lang"] == "ru-RU" for c in grp): raise SystemExit(f"[{label}] lang: {grp}")
     na = [e for e in page.evaluate("() => window.__ev") if e[0] == 'error' and e[1] == 'not-allowed']
@@ -154,7 +157,7 @@ def manual(p):
     page.locator("[data-ton='3000']").tap()
     page.locator("[data-cargo='мебель']").tap()
     page.wait_for_selector("#rt-skip"); page.locator("#rt-skip").tap()
-    page.wait_for_selector("[data-price='10000']"); page.locator("[data-price='10000']").tap()
+    page.wait_for_selector(".qchip[data-price='10000']"); page.locator(".qchip[data-price='10000']").tap()
     page.wait_for_selector("#phone"); page.locator("#phone").tap(); page.fill("#phone", "+7 700 091 38 00")
     since = len(calls(page))
     page.locator("#gosend").tap()
@@ -184,7 +187,7 @@ def route(p):
     page.mouse.click(box["x"] + box["width"] * 0.7, box["y"] + box["height"] * 0.65)
     page.wait_for_selector("#rt-km", timeout=60000); page.wait_for_timeout(1200)
     page.locator("#rt-next").tap()
-    page.wait_for_selector("[data-price='10000']"); page.locator("[data-price='10000']").tap()
+    page.wait_for_selector(".qchip[data-price='10000']"); page.locator(".qchip[data-price='10000']").tap()
     page.wait_for_selector("#phone"); page.fill("#phone", "+7 700 091 38 02")
     since = len(calls(page))
     page.locator("#gosend").tap()

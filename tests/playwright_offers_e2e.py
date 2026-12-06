@@ -23,7 +23,7 @@ STUB = r"""
 (function(){
   window.__said = []; window.__toasts = [];
   var S = { speak: function(u){ window.__said.push(String(u && u.text || '')); }, cancel: function(){},
-    getVoices: function(){ return /Firefox/.test(navigator.userAgent) ? [{lang:'ru-RU',name:'Russian',voiceURI:'ru-RU',localService:true,default:true}] : []; }, pause: function(){}, resume: function(){},
+    getVoices: function(){ return [{lang:'ru-RU',name:'Russian',voiceURI:'ru-RU',localService:true,default:true}]; }, pause: function(){}, resume: function(){},
     speaking: false, pending: false, paused: false, addEventListener: function(){}, removeEventListener: function(){}, onvoiceschanged: null };
   try { Object.defineProperty(window, 'speechSynthesis', { value: S, configurable: true }); } catch(e) {}
   window.SpeechSynthesisUtterance = function(t){ this.text = t; };

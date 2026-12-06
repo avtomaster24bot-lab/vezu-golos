@@ -8,7 +8,7 @@ from vg_rand import phone
 
 STUB = """(() => { window.__said = [];
   const fake = { speaking:false, pending:false, paused:false, speak(u){ window.__said.push(u && u.text); }, cancel(){}, resume(){}, pause(){},
-    getVoices(){ return /Firefox/.test(navigator.userAgent) ? [{lang:'ru-RU',name:'Russian',voiceURI:'ru-RU',localService:true,default:true}] : []; }, onvoiceschanged:null };
+    getVoices(){ return [{lang:'ru-RU',name:'Russian',voiceURI:'ru-RU',localService:true,default:true}]; }, onvoiceschanged:null };
   Object.defineProperty(window, 'speechSynthesis', { value: fake, configurable: true });
   window.SpeechSynthesisUtterance = function(t){ this.text = t; };
   try { localStorage.removeItem('vg-muted'); } catch(e) {} })();"""

@@ -35,7 +35,7 @@ E.goto = robust_goto  # не существует в Telegram — бот ник�
 STUB = """
 (() => {
   window.__said = []; window.__vib = 0; let hid = false;
-  if (/Firefox/.test(navigator.userAgent)) window.__voices = [{ lang:'ru-RU', name:'Russian', voiceURI:'ru-RU', localService:true, default:true }];  // в Firefox приложение говорит только при подтверждённом русском голосе
+  window.__voices = [{ lang:'ru-RU', name:'Russian', voiceURI:'ru-RU', localService:true, default:true }];  // приложение говорит только при подтверждённом русском голосе
   const fake = { speaking:false, pending:false, paused:false,
     speak(u){ window.__said.push(u && u.text); }, cancel(){}, resume(){}, pause(){},
     getVoices(){ return window.__voices || []; }, onvoiceschanged:null };
