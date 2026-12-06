@@ -15,7 +15,7 @@ TZ = ZoneInfo("Asia/Almaty")
 STAMP = datetime.now(TZ).strftime("%Y%m%d-%H%M")
 OUT = os.environ.get("VG_SHOTS", "/workspace/vezu-golos/tests/screenshots/live")
 os.makedirs(OUT, exist_ok=True)
-E.CLI_PHONE = "+7 700 091 37 00"
+E.CLI_PHONE = __import__("vg_rand").phone()
 DRV = [("+7 700 091 37 01", "T137A02", "/tmp/vg-offers-drv1.txt"),
        ("+7 700 091 37 02", "T137B02", "/tmp/vg-offers-drv2.txt")]
 

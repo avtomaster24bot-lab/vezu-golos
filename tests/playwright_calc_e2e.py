@@ -18,8 +18,8 @@ STAMP = datetime.now(TZ).strftime("%Y%m%d-%H%M")
 OUT = os.environ.get("VG_SHOTS", "/workspace/vezu-golos/tests/screenshots/live")
 os.makedirs(OUT, exist_ok=True)
 assert E.CITY == "Тестополь-ВЕЗУ"
-CLI_PHONE = "+7 700 091 08 02"
-DRV_PHONE = "+7 700 091 08 01"
+CLI_PHONE = __import__("vg_rand").phone()
+DRV_PHONE = __import__("vg_rand").phone()
 SHOTS = []
 
 # ---- независимая реализация формулы источника (kupil-privez/js/config.js RATES + README) ----

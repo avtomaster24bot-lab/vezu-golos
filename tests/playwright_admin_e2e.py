@@ -8,12 +8,14 @@ from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from playwright_e2e import (
     BASE, OUT, launch, goto, close_overlays, fill_client_request,
-    open_driver, register_driver, shot, rpc,
+    open_driver, register_driver_ui, shot, rpc, DRV_PHONE,
 )
+import random
+PLATE = "T%03dQA02" % random.randint(0, 999)
 
 TZ = ZoneInfo("Asia/Almaty")
 STAMP = datetime.now(TZ).strftime("%Y%m%d-%H%M")
-ADMIN = os.environ.get("VG_ADMIN_SESSION") or ""
+ADMIN = os.environ.get("VG_ADMIN_SESSION") or open("/workspace/secrets/vg-admin-session-e2e.txt").read().strip()
 ADMIN_BASE = BASE.rstrip("/") + "/admin.html"
 
 
@@ -32,7 +34,7 @@ def main():
     if not ADMIN:
         raise SystemExit("VG_ADMIN_SESSION is missing")
     with sync_playwright() as p:
-        drv_key = register_driver(p)
+        drv_key = register_driver_ui(p, DRV_PHONE, PLATE)
         print("DRV_KEY_LEN", len(drv_key or ""))
 
         brD, ctxD, drv = open_driver(p, drv_key)
@@ -51,7 +53,7 @@ def main():
         adm.wait_for_selector("[data-driver]", timeout=20000)
         shots.append(shot(adm, "admin-pending-tab"))
         # approve first pending test card
-        card = adm.locator("[data-driver]").first
+        card = adm.locator("[data-driver]", has_text=PLATE).first  # только своя тестовая карточка, не реальные
         card.locator("[data-decide=ok]").click()
         adm.wait_for_function(
             "() => document.body.innerText.indexOf('одобрена') >= 0 || document.body.innerText.indexOf('Нет карточек') >= 0 || document.getElementById('pending-empty')",
@@ -81,11 +83,15 @@ def main():
         adm.locator("#tab-requests").click()
         adm.wait_for_selector("[data-request]", timeout=20000)
         shots.append(shot(adm, "admin-requests-tab"))
-        row = adm.locator("[data-request]").first
-        if row.locator("[data-assign-driver] option").count() < 2:
-            raise SystemExit("no approved driver in assign list: " + adm.locator("#app").inner_text()[:500])
-        # pick first real option
-        row.locator("[data-assign-driver]").select_option(index=1)
+        rid = cli.evaluate("() => { try { return JSON.parse(localStorage.getItem('vg-active-req')||'null').id } catch(e) { return null } }")
+        if not rid:
+            raise SystemExit("client request id missing")
+        row = adm.locator('[data-request="%s"]' % rid)  # только своя тестовая заявка
+        row.wait_for(timeout=20000)
+        opt = row.locator("[data-assign-driver] option", has_text=PLATE)
+        if not opt.count():
+            raise SystemExit("test driver not in assign list: " + row.inner_text()[:500])
+        row.locator("[data-assign-driver]").select_option(value=opt.first.get_attribute("value"))
         row.locator("[data-assign]").click()
         adm.wait_for_function("() => document.body.innerText.indexOf('в работу') >= 0 || document.body.innerText.indexOf('В работе') >= 0", timeout=20000)
         shots.append(shot(adm, "admin-assigned"))

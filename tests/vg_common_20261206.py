@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 BASE = os.environ.get("VG_BASE", "https://avtomaster24bot-lab.github.io/vezu-golos/").rstrip("/") + "/"
 OUT = os.environ.get("VG_SHOTS", "/workspace/vezu-golos/tests/screenshots/live")
-IMG = os.environ.get("VG_TEST_IMG", "/workspace/vezu-golos-wt/tests/test-car.jpg")
+IMG = os.environ.get("VG_TEST_IMG", os.path.join(os.path.dirname(os.path.abspath(__file__)), "test-car.jpg"))
 CHROME = os.environ.get("CHROME", "/usr/bin/google-chrome")
 URL = "https://sfgrwquitlnzlkyzashb.supabase.co"
 KEY = "sb_publishable_YAwB9N3mFTTnrb4SjD4-TQ_equzK7-s"
@@ -48,9 +48,15 @@ def ls_init(extra=""):
 
 
 def launch(p, extra="", w=390, h=844):
-    br = p.chromium.launch(executable_path=CHROME, headless=True, args=["--no-sandbox", "--disable-dev-shm-usage", "--hide-scrollbars"])
-    ctx = br.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, is_mobile=w < 600, has_touch=w < 600,
-                         locale="ru-RU", service_workers="block")
+    if os.environ.get("VG_ENGINE") == "firefox":
+        br = p.firefox.launch(headless=True)
+        ctx = br.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, has_touch=w < 600, locale="ru-RU",
+                             service_workers="block",
+                             user_agent="Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0" if w < 600 else None)
+    else:
+        br = p.chromium.launch(executable_path=CHROME, headless=True, args=["--no-sandbox", "--disable-dev-shm-usage", "--hide-scrollbars"])
+        ctx = br.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, is_mobile=w < 600, has_touch=w < 600,
+                             locale="ru-RU", service_workers="block")
     ctx.add_init_script(ls_init(extra))
     page = ctx.new_page()
     page.set_default_timeout(30000)

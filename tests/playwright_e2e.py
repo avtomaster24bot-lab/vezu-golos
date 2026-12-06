@@ -11,8 +11,10 @@ OUT = os.environ.get("VG_SHOTS", "/workspace/vezu-golos/tests/screenshots")
 IMG = os.environ.get("VG_TEST_IMG", "/workspace/vezu-golos/tests/test-car.jpg")
 CHROME = os.environ.get("CHROME", "/usr/bin/google-chrome")
 CITY = "Тестополь-ВЕЗУ"
-DRV_PHONE = "+7 700 091 06 01"
-CLI_PHONE = "+7 700 091 06 02"
+import random as _rnd
+# Случайные телефоны: фиксированные номера ломали повторные прогоны (phone_taken / чужая модерация).
+DRV_PHONE = "+7 700 09%d %02d %02d" % (_rnd.randint(1, 9), _rnd.randint(0, 99), _rnd.randint(0, 99))
+CLI_PHONE = "+7 700 08%d %02d %02d" % (_rnd.randint(1, 9), _rnd.randint(0, 99), _rnd.randint(0, 99))
 TZ = ZoneInfo("Asia/Almaty")
 os.makedirs(OUT, exist_ok=True)
 STAMP = datetime.now(TZ).strftime("%Y%m%d-%H%M")
@@ -20,7 +22,12 @@ STAMP = datetime.now(TZ).strftime("%Y%m%d-%H%M")
 
 def shot(page, name, full=True):
     path = os.path.join(OUT, f"{STAMP}-{name}.png")
-    page.screenshot(path=path, full_page=full)
+    try:
+        page.screenshot(path=path, full_page=full)
+    except Exception as e:  # Firefox: длинная лента > 32767px — снимаем только экран
+        if not full or "32767" not in str(e):
+            raise
+        page.screenshot(path=path, full_page=False)
     print("SHOT", path)
     return path
 
@@ -38,13 +45,23 @@ def ls_init(extras=""):
     """ % json.dumps(json.dumps(CITY)) + extras
 
 
+ANDROID_CHROME_UA = "Mozilla/5.0 (Linux; Android 14; SM-A546B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+ANDROID_FF_UA = "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0"
+ENGINE = os.environ.get("VG_ENGINE", "chromium")  # VG_ENGINE=firefox — тот же сценарий на движке Firefox
+
+
 def launch(p, extras=""):
-    br = p.chromium.launch(executable_path=CHROME, headless=True,
-                           args=["--no-sandbox", "--disable-dev-shm-usage", "--hide-scrollbars"])
-    ctx = br.new_context(
-        viewport={"width": 390, "height": 844}, device_scale_factor=2,
-        is_mobile=True, has_touch=True, locale="ru-RU", service_workers="block",
-    )
+    if ENGINE == "firefox":
+        br = p.firefox.launch(headless=True)
+        ctx = br.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, has_touch=True,
+                             locale="ru-RU", service_workers="block", user_agent=ANDROID_FF_UA)
+    else:
+        br = p.chromium.launch(executable_path=CHROME, headless=True,
+                               args=["--no-sandbox", "--disable-dev-shm-usage", "--hide-scrollbars"])
+        ctx = br.new_context(
+            viewport={"width": 390, "height": 844}, device_scale_factor=2,
+            is_mobile=True, has_touch=True, locale="ru-RU", service_workers="block", user_agent=ANDROID_CHROME_UA,
+        )
     ctx.add_init_script(ls_init(extras))
     page = ctx.new_page()
     page.set_default_timeout(30000)
@@ -198,11 +215,17 @@ def push_test_send():
         return r.status, json.loads(r.read().decode())
 
 
-def driver_counter(drv, amount="12000"):
+def active_rid(page):
+    return page.evaluate("() => { try { return (JSON.parse(localStorage.getItem('vg-active-req')||'null')||{}).id || null; } catch(e){ return null; } }")
+
+
+def driver_counter(drv, amount="12000", rid=None):
+    # rid — id своей заявки: в ленте Тестополя бывают чужие тестовые заявки, .first мог попасть не туда
+    sel = '[data-counter="%s"]' % rid if rid else "[data-counter]"
     close_overlays(drv)
-    drv.wait_for_selector("[data-counter]", timeout=20000)
+    drv.wait_for_selector(sel, timeout=20000)
     close_overlays(drv)
-    drv.locator("[data-counter]").first.click()
+    drv.locator(sel).first.click()
     drv.wait_for_selector("#ctrp")
     drv.fill("#ctrp", amount)
     drv.locator("#ctrok").click()
@@ -210,6 +233,15 @@ def driver_counter(drv, amount="12000"):
 
 
 def register_driver(p, phone=None, plate=None):
+    """По умолчанию — быстрый тестовый водитель через RPC (случайный телефон, фото, одобрение админом).
+    VG_UI_REGISTER=1 — пройти регистрацию через интерфейс (останется на модерации)."""
+    if not os.environ.get("VG_UI_REGISTER"):
+        import vg_common_20261206 as C
+        return json.dumps(C.make_driver(approve=True, plate=plate)["key"])
+    return register_driver_ui(p, phone, plate)
+
+
+def register_driver_ui(p, phone=None, plate=None):
     phone = phone or DRV_PHONE
     plate = plate or "123ABC02"
     br, ctx, page = launch(p)
@@ -275,8 +307,13 @@ def main():
         cli.wait_for_timeout(800)
         close_overlays(cli)
         brD, ctxD, drv = open_driver(p, drv_key)
-        driver_counter(drv, "12000")
-        cli.wait_for_function("() => { const b=document.getElementById('reqban'); return b && !b.hidden && b.innerText.indexOf('предложен') >= 0; }", timeout=20000)
+        driver_counter(drv, "12000", active_rid(cli))
+        try:
+            cli.wait_for_function("() => { const b=document.getElementById('reqban'); return b && !b.hidden && b.innerText.indexOf('предложен') >= 0; }", timeout=20000)
+        except Exception:
+            cli.screenshot(path="/tmp/e2e-fail-cli.png"); drv.screenshot(path="/tmp/e2e-fail-drv.png")
+            print("REQBAN", cli.evaluate("() => { const b=document.getElementById('reqban'); return b ? [b.hidden, b.innerText] : null }"))
+            raise
         shots.append(shot(cli, "banner-on-driver"))
         cli.locator("#sw-cli").click()
         cli.wait_for_function("() => document.body.innerText.indexOf('предлагает') >= 0 && document.querySelector('[data-agree]')", timeout=20000)
@@ -331,7 +368,7 @@ def main():
         brC, ctxC, cli = launch(p)
         fill_client_request(cli, cargo="мебель", price=10000)
         brD, ctxD, drv = open_driver(p, drv_key)
-        driver_counter(drv, "12000")
+        driver_counter(drv, "12000", active_rid(cli))
         cli.wait_for_function("() => document.body.innerText.indexOf('предлагает') >= 0 || (document.getElementById('reqban') && document.getElementById('reqban').innerText.indexOf('предложен')>=0)", timeout=20000)
         extras = client_storage_extras(cli)
         ctxD.close(); brD.close()

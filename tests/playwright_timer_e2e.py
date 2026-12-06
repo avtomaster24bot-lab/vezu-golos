@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from playwright_e2e import (
     BASE, CITY, launch, goto, close_overlays, fill_client_request,
-    open_driver, register_driver, shot, driver_counter, rpc,
+    open_driver, register_driver, shot, driver_counter, rpc, active_rid,
 )
 
 TZ = ZoneInfo("Asia/Almaty")
@@ -17,7 +17,7 @@ STAMP = datetime.now(TZ).strftime("%Y%m%d-%H%M")
 OUT = os.environ.get("VG_SHOTS", "/workspace/vezu-golos/tests/screenshots/live")
 os.makedirs(OUT, exist_ok=True)
 os.environ["VG_SHOTS"] = OUT
-TIMER_PHONE = os.environ.get("VG_TIMER_PHONE", "+7 700 091 06 21")
+TIMER_PHONE = os.environ.get("VG_TIMER_PHONE", __import__("vg_rand").phone())
 TIMER_PLATE = os.environ.get("VG_TIMER_PLATE", "T135U02")
 
 
@@ -211,7 +211,7 @@ def main():
             close_overlays(drv)
         shots.append(shot_timer(drv, "05-driver-feed-after-switch"))
         drv.wait_for_selector("[data-counter], [data-take-at]", timeout=25000)
-        driver_counter(drv, "12000")
+        driver_counter(drv, "12000", active_rid(cli))
 
         # client may be mid-wait; offer should appear without reload
         cli.wait_for_function(

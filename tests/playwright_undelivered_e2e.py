@@ -111,6 +111,10 @@ def main():
         WAIT.write_text(json.dumps({"ridA": ridA, "ridB": ridB, "stamp": STAMP}))
         print("WAIT_BACKDATE", str(WAIT), ridA)
 
+        import vg_common_20261206 as C
+        if not os.environ.get("VG_MANUAL_BACKDATE"):
+            C.rpc("vg_admin_qa_shift", {"p_session": C.ADMIN, "p_request": ridA, "p_minutes": 605})
+            GO_HINT.write_text("auto-shift 10h05m")
         wait_flag(GO_HINT)
         drv.wait_for_timeout(800)
         for _ in range(12):
@@ -122,6 +126,9 @@ def main():
         txt = body(drv)
         assert "Отметьте" in txt and "Доставил" in txt and "закроется через" in txt, txt[:800]
 
+        if not os.environ.get("VG_MANUAL_BACKDATE"):
+            C.rpc("vg_admin_qa_shift", {"p_session": C.ADMIN, "p_request": ridA, "p_minutes": 120})
+            GO_CLOSE.write_text("auto-shift +2h")
         wait_flag(GO_CLOSE)
         drv.wait_for_timeout(800)
         for _ in range(16):

@@ -17,8 +17,8 @@ os.environ.setdefault("VG_SHOTS", "/workspace/vezu-golos/tests/screenshots/live"
 LIVE_OUT = "/workspace/vezu-golos/tests/screenshots/live"
 os.makedirs(LIVE_OUT, exist_ok=True)
 ADMIN_BASE = BASE.rstrip("/") + "/admin.html"
-PLATE = "SUB01902"
-PHONE = "+7 700 091 06 37"
+PLATE = "SUB%05d" % __import__("random").randint(0, 99999)
+PHONE = __import__("vg_rand").phone()
 TARGET = "2028-03-01"
 TARGET_RU = "01.03.2028"
 SESSION_FILE = "/workspace/secrets/vg-admin-session-e2e.txt"
@@ -26,7 +26,12 @@ SESSION_FILE = "/workspace/secrets/vg-admin-session-e2e.txt"
 
 def shot_live(page, name, full=True):
     path = os.path.join(LIVE_OUT, f"{STAMP}-{name}.png")
-    page.screenshot(path=path, full_page=full)
+    try:
+        page.screenshot(path=path, full_page=full)
+    except Exception as e:  # Firefox: страница длиннее 32767px — только экран
+        if "32767" not in str(e):
+            raise
+        page.screenshot(path=path, full_page=False)
     print("SHOT", path)
     return path
 
@@ -107,6 +112,7 @@ def main():
 
         drv.locator("#paysvc").click()
         drv.wait_for_selector(".sheet", timeout=8000)
+        drv.wait_for_timeout(200)  # человек не жмёт «Назад» быстрее 50 мс (защита Firefox от ложного popstate)
         drv.go_back()
         drv.wait_for_function("() => !document.querySelector('.sheet')", timeout=8000)
         print("PATH_SHEET_CLOSE_BACK_OK")
@@ -123,6 +129,11 @@ def main():
             adm.wait_for_timeout(800)
         adm.wait_for_selector("[data-driver], #tab-pending", timeout=20000)
         card = find_card()
+        for _ in range(30):  # список водителей грузится не мгновенно (в Firefox дольше 0.8 с)
+            if card.count():
+                break
+            adm.wait_for_timeout(500)
+            card = find_card()
         if card.count() == 0 and adm.locator("#tab-pending").count():
             adm.locator("#tab-pending").click()
             adm.wait_for_timeout(800)

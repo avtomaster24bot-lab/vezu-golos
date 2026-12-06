@@ -11,9 +11,9 @@ OUT = os.environ.get("VG_SHOTS", "/workspace/vezu-golos/tests/screenshots/live")
 IMG = os.environ.get("VG_TEST_IMG", "/workspace/vezu-golos/tests/test-car.jpg")
 CHROME = os.environ.get("CHROME", "/usr/bin/google-chrome")
 CITY = "Тестополь-ВЕЗУ"
-DRV_PHONE = "+7 700 091 07 01"
-CLI_PHONE = "+7 700 091 07 02"
-CLI_PHONE2 = "+7 700 091 07 03"
+DRV_PHONE = __import__("vg_rand").phone()
+CLI_PHONE = __import__("vg_rand").phone()
+CLI_PHONE2 = __import__("vg_rand").phone()
 TZ = ZoneInfo("Asia/Almaty")
 os.makedirs(OUT, exist_ok=True)
 STAMP = datetime.now(TZ).strftime("%Y%m%d-%H%M")
@@ -108,11 +108,9 @@ def client_to_route(page):
 
 def main():
     with sync_playwright() as p:
-        kf = "/tmp/vg_route_drv.key"
-        drv_key = Path(kf).read_text().strip().strip('"') if os.path.exists(kf) else ""
-        if not drv_key:
-            drv_key = register_driver(p)
-            Path(kf).write_text(drv_key)
+        # каждый прогон — свежий одобренный тестовый водитель (старый мог остаться с заявкой в работе)
+        import vg_common_20261206 as C
+        drv_key = C.make_driver(approve=True)["key"]
         print("driver ready")
 
         # ---- client with route ----
@@ -165,7 +163,8 @@ def main():
         legend = drv.inner_text(".rt-box .rt-legend")
         print("DRIVER lines", n_lines, "dashed", dashed, "legend", legend.replace("\n", " | "))
         assert n_lines >= 2 and dashed >= 1
-        card = drv.locator("article.card-drv").filter(has=drv.locator(".rt-box")).first
+        # своя карточка по id заявки (в ленте Тестополя есть и другие тестовые заявки с маршрутом)
+        card = drv.locator("article.card-drv").filter(has=drv.locator('[data-counter="%s"]' % req_id)).filter(has=drv.locator(".rt-box")).first
         card.scroll_into_view_if_needed()
         card.screenshot(path=os.path.join(OUT, f"{STAMP}-route-06-driver-card.png")); print("SHOT card")
         shot(drv, "07-driver-feed")

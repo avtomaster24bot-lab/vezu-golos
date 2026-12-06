@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from playwright_e2e import (
     BASE, OUT, CITY, launch, goto, close_overlays, fill_client_request,
-    open_driver, register_driver, shot, driver_counter,
+    open_driver, register_driver, shot, driver_counter, active_rid,
 )
 
 TZ = ZoneInfo("Asia/Almaty")
@@ -36,7 +36,7 @@ def main():
         brD, ctxD, drv = open_driver(p, drv_key)
         close_overlays(drv)
         drv.wait_for_selector("[data-counter], [data-take-at]", timeout=20000)
-        driver_counter(drv, "12000")
+        driver_counter(drv, "12000", active_rid(cliA))
         drv.wait_for_function(
             "() => document.body.innerText.indexOf('Мои предложения') >= 0 || document.body.innerText.indexOf('Ждём ответа') >= 0",
             timeout=20000,
@@ -97,6 +97,7 @@ def main():
         # Android back (history)
         drv.locator("[data-counter]").first.click()
         drv.wait_for_selector(".sheet #ctrp")
+        drv.wait_for_timeout(200)  # человек не жмёт «Назад» быстрее 50 мс (защита Firefox от ложного popstate)
         drv.go_back()
         drv.wait_for_function("() => !document.querySelector('.sheet')", timeout=8000)
         print("PATH_SHEET_BACK_OK")

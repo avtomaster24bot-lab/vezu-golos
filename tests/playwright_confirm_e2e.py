@@ -120,6 +120,10 @@ def main():
 
         WAIT.write_text(json.dumps({"ridA": ridA, "ridB": ridB, "stamp": STAMP}))
         print("WAIT_BACKDATE", str(WAIT), ridA)
+        if not os.environ.get("VG_MANUAL_BACKDATE"):
+            import vg_common_20261206 as C  # сдвиг времени тестовой заявки RPC-ом (только Тестополь, сессия админа)
+            C.rpc("vg_admin_qa_shift", {"p_session": C.ADMIN, "p_request": ridA, "p_minutes": 61})
+            GO.write_text("auto-shift 61m")
         deadline = time.time() + 90
         while time.time() < deadline:
             if GO.exists():

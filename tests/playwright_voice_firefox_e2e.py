@@ -2,7 +2,7 @@
 """Firefox (Gecko, UA Firefox Android): нормализация lang (ru_RU, rus, пустой + имя «Русский»),
 без русского — молчим и подсказка про настройки телефона / Chrome;
 «Проверить голос» всегда открывает панель без JS-ошибок, даже если userActivation/permissions/brave бросают."""
-import os, sys, json
+import os, sys, json, re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from playwright.sync_api import sync_playwright
@@ -189,7 +189,7 @@ def main():
         print("CHECK noru/hostile:", text.replace("\n", " | ")[:500])
         assert "Проверка голоса" in page.inner_text("body")
         assert "Firefox" in text
-        assert "Версия:" in text and "v36" in text
+        assert "Версия:" in text and re.search(r"v\d+", text)
         assert "Синтез речи" in text or "откройте в Chrome" in text or "Chrome" in text
         shot(page, "check-no-ru")
         # не должны говорить чужим голосом из проверки

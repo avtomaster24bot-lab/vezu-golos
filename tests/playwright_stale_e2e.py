@@ -13,7 +13,7 @@ from playwright_e2e import BASE, launch, goto, close_overlays, fill_client_reque
 
 O.STAMP = O.STAMP  # same stamp format
 SHOTS = []
-E.CLI_PHONE = "+7 700 091 39 00"
+E.CLI_PHONE = __import__("vg_rand").phone()
 DRV = ("+7 700 091 39 01", "T139S01", "/tmp/vg-stale-drv1.txt")
 
 

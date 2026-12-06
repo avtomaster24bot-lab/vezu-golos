@@ -15,7 +15,8 @@ TZ = ZoneInfo("Asia/Almaty")
 STAMP = datetime.now(TZ).strftime("%Y%m%d-%H%M")
 OUT = os.environ.get("VG_SHOTS", "/workspace/vezu-golos/tests/screenshots/live")
 os.makedirs(OUT, exist_ok=True)
-DRV_KEY = os.environ.get("VG_DRV_KEY") or json.loads(Path("/tmp/vg-e2e-drv-key.txt").read_text())
+import vg_common_20261206 as C
+DRV_KEY = os.environ.get("VG_DRV_KEY") or C.make_driver(approve=True)["key"]  # свежий одобренный тестовый водитель
 TG_FAKE_CHAT = 0
 _orig_goto = E.goto
 
@@ -34,9 +35,10 @@ E.goto = robust_goto  # не существует в Telegram — бот ник�
 STUB = """
 (() => {
   window.__said = []; window.__vib = 0; let hid = false;
+  if (/Firefox/.test(navigator.userAgent)) window.__voices = [{ lang:'ru-RU', name:'Russian', voiceURI:'ru-RU', localService:true, default:true }];  // в Firefox приложение говорит только при подтверждённом русском голосе
   const fake = { speaking:false, pending:false, paused:false,
     speak(u){ window.__said.push(u && u.text); }, cancel(){}, resume(){}, pause(){},
-    getVoices(){ return []; }, onvoiceschanged:null };
+    getVoices(){ return window.__voices || []; }, onvoiceschanged:null };
   Object.defineProperty(window, 'speechSynthesis', { value: fake, configurable: true });
   window.SpeechSynthesisUtterance = function(t){ this.text = t; };
   try { Object.defineProperty(Navigator.prototype, 'vibrate', { value: function(){ window.__vib++; return true; }, configurable: true }); } catch(e) {}
@@ -125,6 +127,7 @@ def main():
     with sync_playwright() as p:
         brD, ctxD, drv = open_driver(p)
         drv.wait_for_timeout(2500)  # первая загрузка ленты — базовая, без шума
+        E.close_overlays(drv)  # Firefox показывает подсказку про голос — закрываем, как сделал бы человек
         drv.locator("#app h1").click()  # касание экрана водителем (как в жизни) — разрешает голос
         s0 = n_said(drv)
 

@@ -246,7 +246,7 @@
     });
   }
 
-  var APP_VER = 'v37';
+  var APP_VER = 'v38';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -838,13 +838,19 @@
     document.querySelectorAll('.sheet').forEach(function (n) { n.style.pointerEvents = 'none'; n.remove(); });
     if (cur && cur._cleanup) cur._cleanup(opts);
   }
+  /* Свои history.back() при закрытии окна: следующий popstate — наш, а не «Назад» пользователя.
+     Иначе быстрое повторное открытие окна (касание фона → снова кнопка) путало историю, и
+     «Назад» на Android уводил со страницы вместо закрытия окна. */
+  var sheetBacks = [], sheetPopOurs = false;
+  function sheetBackFresh() { var t = Date.now(); sheetBacks = sheetBacks.filter(function (x) { return t - x < 1500; }); return sheetBacks.length > 0; }
+  window.addEventListener('popstate', function () { sheetPopOurs = sheetBackFresh(); if (sheetPopOurs) sheetBacks.shift(); });
   function sheet(title, html) {
-    var reuse = !!(history.state && history.state.vgSheet);
+    var reuse = !!(history.state && history.state.vgSheet) && !sheetBackFresh();
     closeAllSheets({ fromPop: true });
     var el = document.createElement('div'); el.className = 'sheet'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
     el.innerHTML = '<div class="box"><h2>' + esc(title) + '</h2>' + html + '<button type="button" class="btn btn-glass" data-close style="margin-top:10px">Закрыть</button></div>';
     var closed = false, pushed = false;
-    function onPop() { close({ fromPop: true }); }
+    function onPop() { if (sheetPopOurs) { sheetPopOurs = false; return; } close({ fromPop: true }); }
     function onKey(e) { if (e.key === 'Escape') close(e); }
     function cleanup(opts) {
       opts = opts || {};
@@ -852,7 +858,7 @@
       document.removeEventListener('keydown', onKey);
       if (pushed && !opts.fromPop) {
         pushed = false;
-        try { history.back(); } catch (err) {}
+        try { sheetBacks.push(Date.now()); history.back(); } catch (err) {}
       }
     }
     function close(ev) {
@@ -1974,6 +1980,7 @@
       if (stD === 'taken' || stD === 'delivered' || state.match) el.textContent = 'Ваша заявка в работе →';
       else if (stD === 'open' && (state.req.wasWork || state.req.cancelled_by === 'driver')) el.textContent = 'Водитель отменил · откройте заявку →';
       else if (stD === 'done') el.textContent = 'Ваша заявка выполнена →';
+      else if ((state.offers || []).length) el.textContent = 'По вашей заявке ' + offerWord(state.offers.length) + ' →';
       else el.textContent = 'Вы ждёте машину →';
       return;
     }
@@ -2815,7 +2822,9 @@
           return true;
         });
       }
-      var newOnes = unseenFeed(a);
+      /* Пока у водителя незакрытая работа — не оповещаем и не помечаем просмотренными:
+         после закрытия работы эти заявки придут как новые. */
+      var newOnes = isActiveWork(work) ? [] : unseenFeed(a);
       if (!isActiveWork(work)) markFeedSeen(a);
       /* t139u: заявка, по которой водитель торговался, закрыта на сервере (отменена, взята другим, устарела) —
          сразу убираем экран ожидания и карточку, без перезагрузки. */
@@ -2886,10 +2895,8 @@
         clearTaken();
         if (wasTakenScreen) { go('d-feed', false); freedToFeed = true; }
       }
-      if (!isActiveWork(work)) {
-        newOnes = unseenFeed(a);
-        markFeedSeen(a);
-      }
+      /* (06.12) Здесь раньше newOnes пересчитывался ПОСЛЕ markFeedSeen — список всегда был пуст,
+         и водитель не получал всплывашку/голос о новой заявке. Считаем один раз выше. */
       var notify = newOnes.length && (freedToFeed || ['d-feed', 'd-offer', 'd-profile'].indexOf(state.screen) >= 0);
       if (state.screen === 'd-feed') render();
       if (notify) {
@@ -3037,7 +3044,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v37', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v38', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();

@@ -183,7 +183,10 @@
       (d.blocked ? '<span class="badge rejected">Заблокирован</span>' : '') +
       (d.change_id ? '<span class="badge pending">Заявка на изменение</span>' : '') +
       '<h2>' + esc(d.plate || 'Без номера') + '</h2>' +
-      photoOf(d) + livePending(d) + info + reason + fix +
+      photoOf(d) +
+      '<label class="btn btn-card admin-photo-up">📷 ' + (d.photo_path ? 'Заменить фото' : 'Загрузить фото') +
+      '<input type="file" accept="image/*" data-admin-photo hidden></label>' +
+      livePending(d) + info + reason + fix +
       (withForm ? driverForm(d) : '') +
       paidBlock(d) + more +
       '<label class="fld"><span>Причина, если отклоняете или просите исправить</span>' +
@@ -363,6 +366,36 @@
       '<button type="button" class="btn btn-glass" id="logout">Выйти</button>';
   }
 
+  /* Админ загружает фото водителя: уменьшаем до JPEG ≤ 1280 px и отправляем в vg-photo (mode admin). */
+  function shrinkPhoto(file) {
+    return new Promise(function (ok, bad) {
+      var img = new Image(), url = URL.createObjectURL(file);
+      img.onload = function () {
+        var max = 1280, w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
+        var c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        var q = 0.82, data = c.toDataURL('image/jpeg', q);
+        while (data.length * 0.75 > 390 * 1024 && q > 0.4) { q -= 0.1; data = c.toDataURL('image/jpeg', q); }
+        ok(data);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); bad(new Error('Не удалось прочитать фото')); };
+      img.src = url;
+    });
+  }
+  function adminPhoto(driverId, file) {
+    var fn = (window.VG_CFG && VG_CFG.PHOTO_FN) || (BASE + '/functions/v1/vg-photo');
+    return shrinkPhoto(file).then(function (image) {
+      return fetch(fn, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: (window.VG_CFG && VG_CFG.SUPABASE_KEY) || '' },
+        body: JSON.stringify({ mode: 'admin', session: session(), driver: driverId, image: image }) });
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok || !j.photo) throw new Error(j.error === 'no_session' ? 'Сессия истекла, войдите заново' : 'Фото не загрузилось' + (j.error ? ' (' + j.error + ')' : ''));
+        return j;
+      });
+    });
+  }
+
   function render() {
     var app = $('app');
     var keep = {};
@@ -406,6 +439,14 @@
         var f = driverEdits(card, d);
         if (!Object.keys(f).length) { state.err = 'Ничего не изменено'; render(); return; }
         rpc('vg_admin_driver_update', { p_session: session(), p_driver: id, p_fields: f }).then(function () { done('Сохранено'); }).catch(fail);
+      });
+    });
+    document.querySelectorAll('[data-admin-photo]').forEach(function (inp) {
+      inp.addEventListener('change', function () {
+        var card = inp.closest('[data-driver]'); var file = inp.files && inp.files[0];
+        if (!card || !file) return;
+        state.notice = 'Загружаю фото…'; state.err = '';
+        adminPhoto(card.getAttribute('data-driver'), file).then(function () { done('Фото обновлено'); }).catch(fail);
       });
     });
     document.querySelectorAll('[data-block]').forEach(function (b) {
