@@ -246,7 +246,7 @@
     });
   }
 
-  var APP_VER = 'v41';
+  var APP_VER = 'v42';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;

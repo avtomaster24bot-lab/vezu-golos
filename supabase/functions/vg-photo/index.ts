@@ -2,6 +2,7 @@
 // Клиент не в Auth — пишет через эту функцию (проверка ключа водителя, запись service_role).
 // POST { key, image: "data:image/jpeg;base64,...", mode?: "change" } → { photo: "<id>/car.jpg" }
 // POST { mode: "admin", session, driver, image } — админ сам загружает/меняет фото водителя (сразу в карточку, с записью в журнал)
+// POST { mode: "admin-delete", session, driver } — удалить все фото водителя из хранилища (перед окончательным удалением карточки)
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const ALLOWED = (Deno.env.get("VZ_ALLOWED_ORIGINS") ?? "https://avtomaster24bot-lab.github.io").split(",").map((s) => s.trim());
@@ -36,6 +37,26 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "method" }, 405, h);
   let body: { key?: string; image?: string; mode?: string; session?: string; driver?: string };
   try { body = await req.json(); } catch { return json({ error: "bad_json" }, 400, h); }
+
+  if (body.mode === "admin-delete") {
+    const session = String(body.session ?? "");
+    const driver = String(body.driver ?? "");
+    if (session.length < 24 || session.length > 200) return json({ error: "no_session" }, 401, h);
+    if (!/^[0-9a-f-]{36}$/i.test(driver)) return json({ error: "bad_driver" }, 400, h);
+    const adb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+    const { data: okSess, error: se } = await adb.rpc("vg_admin_session_ok", { p_session: session });
+    if (se || !okSess) return json({ error: "no_session" }, 401, h);
+    const { data: files, error: le } = await adb.storage.from("vg_photos").list(driver, { limit: 100 });
+    if (le) { console.error("list", le); return json({ error: "list" }, 500, h); }
+    const paths = (files || []).filter((f: { name?: string }) => f.name && !f.name.endsWith("/")).map((f: { name: string }) => driver + "/" + f.name);
+    // запасные имена, если каталог уже очищен, а объект в бакете остался
+    ["car.jpg"].forEach((n) => { const p = driver + "/" + n; if (!paths.includes(p)) paths.push(p); });
+    if (paths.length) {
+      const { error: re } = await adb.storage.from("vg_photos").remove(paths);
+      if (re) { console.error("remove", re); return json({ error: "remove" }, 500, h); }
+    }
+    return json({ ok: true, removed: paths.length }, 200, h);
+  }
 
   if (body.mode === "admin") {
     const session = String(body.session ?? "");

@@ -92,6 +92,7 @@
     if (/bad_phone/.test(m)) return 'Телефон нужен в формате +7 7XX XXX XX XX';
     if (/bad_field/.test(m)) return 'Это поле нельзя менять';
     if (/no_fields|no_changes/.test(m)) return 'Ничего не изменено';
+    if (/bad_confirm/.test(m)) return 'Чтобы удалить, введите госномер или слово УДАЛИТЬ';
     if (/no_change/.test(m)) return 'Заявка на изменение не найдена';
     if (/bad_tonnage/.test(m)) return 'Тоннаж: 500, 1000, 2000, 3000 или 5000 кг';
     if (/bad_city/.test(m)) return 'Укажите город';
@@ -296,6 +297,7 @@
       '<button type="button" class="btn btn-warn" data-decide="fix">Исправить</button>' +
       '<button type="button" class="btn btn-no" data-decide="no">Отклонить</button>' +
       '<button type="button" class="btn btn-card" data-driver-save>Сохранить правки</button>' +
+      '<button type="button" class="btn btn-no" data-driver-delete>🗑 Удалить карточку</button>' +
       '</div></article>';
   }
 
@@ -486,6 +488,16 @@
       img.src = url;
     });
   }
+  function adminDeletePhotos(driverId) {
+    var fn = (window.VG_CFG && VG_CFG.PHOTO_FN) || (BASE + '/functions/v1/vg-photo');
+    return fetch(fn, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: (window.VG_CFG && VG_CFG.SUPABASE_KEY) || '' },
+      body: JSON.stringify({ mode: 'admin-delete', session: session(), driver: driverId }) }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok || !j.ok) throw new Error(j.error === 'no_session' ? 'Сессия истекла, войдите заново' : 'Не удалось удалить фото' + (j.error ? ' (' + j.error + ')' : ''));
+        return j;
+      });
+    });
+  }
   function adminPhoto(driverId, file) {
     var fn = (window.VG_CFG && VG_CFG.PHOTO_FN) || (BASE + '/functions/v1/vg-photo');
     return shrinkPhoto(file).then(function (image) {
@@ -584,6 +596,23 @@
         if (!card || !file) return;
         state.notice = 'Загружаю фото…'; state.err = '';
         adminPhoto(card.getAttribute('data-driver'), file).then(function () { done('Фото обновлено'); }).catch(fail);
+      });
+    });
+    document.querySelectorAll('[data-driver-delete]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var card = b.closest('[data-driver]'); if (!card) return;
+        var id = card.getAttribute('data-driver');
+        var d = state.drivers.filter(function (x) { return x.id === id; })[0] || {};
+        var plate = d.plate || 'без номера';
+        if (!window.confirm('Удалить карточку водителя ' + plate + ' навсегда? Восстановить будет нельзя')) return;
+        var typed = window.prompt('Чтобы удалить навсегда, введите госномер ' + plate + ' или слово УДАЛИТЬ');
+        if (typed == null || !String(typed).trim()) return;
+        adminDeletePhotos(id)
+          .then(function () {
+            return rpc('vg_admin_driver_delete', { p_session: session(), p_driver: id, p_confirm: typed });
+          })
+          .then(function () { done('Карточка удалена навсегда'); })
+          .catch(fail);
       });
     });
     document.querySelectorAll('[data-block]').forEach(function (b) {
