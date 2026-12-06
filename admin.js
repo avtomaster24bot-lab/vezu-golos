@@ -412,23 +412,43 @@
       rows + form + '</article>';
   }
 
+  function supportDeliveryHint(t, d) {
+    var who = (t && t.driver) ? 'у водителя' : 'у клиента';
+    var tg = !!(d && d.telegram) || !!(t && t.telegram);
+    var push = !!(d && d.push) || !!(t && t.push);
+    if (tg) return 'Telegram подключён — ответ уйдёт в приложение и в Telegram' + (push ? ', и как уведомление на телефоне' : '');
+    return 'Telegram не подключён ' + who + ' — ответ придёт только в приложение' + (push ? ' и как уведомление на телефоне' : '');
+  }
+  function supportDeliveryNotice(d) {
+    d = d || {};
+    var parts = ['в приложение'];
+    if (d.telegram) parts.push('в Telegram');
+    if (d.push) parts.push('как уведомление на телефоне');
+    if (!d.telegram) return 'Ответ сохранён ' + parts.join(' и ') + '. В Telegram не отправили: нет привязанного чата.';
+    return 'Ответ отправлен: ' + parts.join(', ') + '.';
+  }
   function supportCardHtml(t) {
     var who = t.driver ? ('🚚 ' + [t.driver.name, fmtPhone(t.driver.phone), t.driver.plate, t.driver.city].filter(Boolean).join(' · '))
       : ('👤 Клиент' + (t.client_phone ? ' ' + fmtPhone(t.client_phone) : '') + (t.client_city ? ' · ' + t.client_city : ''));
     var open = state.openThread === t.id;
     var msgs = '';
+    var hint = supportDeliveryHint(t, t.delivery);
     if (open) {
       var list = state.threadMsgs[t.id] || [];
+      var ph = t.telegram
+        ? 'Напишите ответ — он придёт в приложение и в Telegram'
+        : 'Напишите ответ — он придёт только в приложение (Telegram не подключён)';
       msgs = '<div class="adm-thread">' + (list.length ? list.map(function (m) {
         return '<div class="adm-msg ' + (m.dir === 'in' ? 'in' : 'out') + '">' + esc(m.body) + '<small>' + (m.dir === 'in' ? 'Пользователь' : 'Вы (' + esc(m.via) + ')') + ' · ' + esc(fmtDt(m.at)) + (m.request_id ? ' · заявка ' + esc(String(m.request_id).slice(0, 8)) : '') + '</small></div>';
       }).join('') : '<p class="admin-meta">Загружаем…</p>') + '</div>' +
-        '<label class="fld"><span>Ответ</span><textarea class="inp suptext" data-sup-text rows="3" maxlength="2000" placeholder="Напишите ответ — он придёт в приложение и в Telegram"></textarea></label>' +
+        '<label class="fld"><span>Ответ</span><textarea class="inp suptext" data-sup-text rows="3" maxlength="2000" placeholder="' + esc(ph) + '"></textarea></label>' +
         '<button type="button" class="btn btn-grad" data-sup-send>Отправить ответ</button>';
     }
     return '<article class="admin-card" data-thread="' + esc(t.id) + '">' +
       (t.unread ? '<span class="badge pending">Новых: ' + t.unread + '</span>' : '') +
       '<h2>' + esc(who) + '</h2>' +
       '<p class="admin-meta">' + esc(fmtDt(t.last_at)) + ' · ' + esc(t.last_text || '') + '</p>' +
+      '<p class="admin-meta" data-sup-ch>' + esc(hint) + '</p>' +
       '<button type="button" class="btn btn-card" data-sup-open>' + (open ? 'Свернуть' : 'Открыть переписку') + '</button>' + msgs + '</article>';
   }
 
@@ -748,7 +768,11 @@
         var text = (ta.value || '').trim(); if (!text) { state.err = 'Введите текст ответа'; render(); return; }
         b.disabled = true;
         rpc('vg_admin_support_reply', { p_session: session(), p_thread: id, p_body: text }).then(function (r) {
-          state.threadMsgs[id] = (r && r.messages) || []; state.notice = 'Ответ отправлен'; state.err = '';
+          state.threadMsgs[id] = (r && r.messages) || [];
+          var deliv = (r && r.delivery) || {};
+          var row = (state.support || []).filter(function (x) { return x.id === id; })[0];
+          if (row) { row.telegram = !!deliv.telegram; row.push = !!deliv.push; row.delivery = deliv; }
+          state.notice = supportDeliveryNotice(deliv); state.err = '';
           return rpc('vg_admin_support_list', { p_session: session() }).then(function (l) { state.support = l || []; render(); });
         }).catch(fail);
       });
@@ -773,7 +797,12 @@
   function loadThread(id) {
     rpc('vg_admin_support_thread', { p_session: session(), p_thread: id }).then(function (r) {
       state.threadMsgs[id] = (r && r.messages) || [];
-      state.support.forEach(function (t) { if (t.id === id) t.unread = 0; });
+      state.support.forEach(function (t) {
+        if (t.id === id) {
+          t.unread = 0;
+          if (r && r.delivery) { t.delivery = r.delivery; t.telegram = !!r.delivery.telegram; t.push = !!r.delivery.push; }
+        }
+      });
       render();
     }).catch(fail);
   }
