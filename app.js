@@ -21,6 +21,7 @@
   var CITIES = ['Караганда', 'Алматы', 'Астана', 'Шымкент', 'Актобе', 'Тараз', 'Павлодар', 'Усть-Каменогорск', 'Семей', 'Атырау', 'Костанай', 'Кызылорда', 'Уральск', 'Петропавловск', 'Актау', 'Туркестан', 'Кокшетау', 'Талдыкорган', 'Экибастуз', 'Темиртау', 'Сарань', 'Балхаш', 'Жезказган', 'Риддер', 'Конаев', 'Каскелен', 'Степногорск', 'Жанаозен', 'Талгар'];
   var UA = navigator.userAgent || '';
   var IS_ANDROID = /Android/i.test(UA);
+  var IS_FIREFOX = /Firefox|FxiOS/i.test(UA);
   var IS_IOS = /iPhone|iPad|iPod/i.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   var params = new URLSearchParams(location.search);
   var FOCUS_REQ = /^[0-9a-f-]{36}$/i.test(params.get('req') || '') ? params.get('req') : '';
@@ -244,7 +245,7 @@
     });
   }
 
-  var APP_VER = 'v31';
+  var APP_VER = 'v32';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -255,17 +256,31 @@
   })();
   /* ---------- голос ---------- */
   var muted = !!ls('vg-muted'), unlocked = false, voice = null, rec = null, listenOn = false;
-  /* Лучший русский голос: ru-RU, затем Google/локальный, мужской по имени (но не female).
-     Firefox игнорирует lang — без явного русского voice читает чужим голосом, поэтому voice ставим всегда. */
+  /* Лучший русский голос. Firefox Android отдаёт lang как ru_RU / rus / пустой
+     и имена вроде «Русский»; без нормализации русский голос не находится, а
+     lang=ru-RU без voice система читает языком движка (часто китайским). */
   var voicesAll = [];
+  function voiceLang(v) {
+    return String((v && (v.lang || v.langCode || v.language)) || '').toLowerCase().replace(/_/g, '-').trim();
+  }
+  function isRuVoice(v) {
+    if (!v) return false;
+    var lang = voiceLang(v), name = String(v.name || v.voiceURI || '');
+    if (lang === 'rus' || /^ru(-|$)/.test(lang) || /^rus(-|$)/.test(lang)) return true;
+    if (/русск|russian|russisch/i.test(name)) return true;
+    return false;
+  }
   function pickVoice() {
     if (!window.speechSynthesis) return;
     var all = []; try { all = speechSynthesis.getVoices() || []; } catch (e) {}
     if (all.length) voicesAll = all;
-    var ru = voicesAll.filter(function (v) { return /^ru([-_]|$)/i.test(v.lang || ''); });
+    var ru = voicesAll.filter(isRuVoice);
     function score(v) {
-      var n = String(v.name || ''), sc = 0;
-      if (/^ru[-_]ru$/i.test(v.lang || '')) sc += 8;
+      var lang = voiceLang(v), n = String(v.name || ''), sc = 0;
+      if (lang === 'ru-ru') sc += 8;
+      else if (/^ru(-|$)/.test(lang)) sc += 6;
+      else if (lang === 'rus' || /^rus(-|$)/.test(lang)) sc += 5;
+      else if (/русск|russian/i.test(n)) sc += 6;
       if (/google/i.test(n)) sc += 4;
       if (v.localService) sc += 2;
       if (/(^|[^e])male|муж|pavel|dmitri|yuri|yury|andrei|andrey|filipp|vital|ruslan|georg/i.test(n) && !/female|жен/i.test(n)) sc += 1;
@@ -274,14 +289,25 @@
     ru.sort(function (a, b) { return score(b) - score(a); });
     voice = ru[0] || null;
   }
-  /* true — голоса известны и русского среди них нет */
+  /* true — русского нет, или в Firefox список пуст (голоса не подтверждены — чужим/системным не говорим) */
   function noRuVoice() {
-    if (!voicesAll.length) pickVoice();
-    return voicesAll.length > 0 && !voice;
+    if (!voice) pickVoice();
+    if (voice) return false;
+    if (voicesAll.length > 0) return true;
+    return !!IS_FIREFOX;
   }
   if (window.speechSynthesis) {
     pickVoice();
-    try { speechSynthesis.addEventListener('voiceschanged', pickVoice); } catch (e) { speechSynthesis.onvoiceschanged = pickVoice; }
+    try { speechSynthesis.addEventListener('voiceschanged', pickVoice); } catch (e) {
+      try { speechSynthesis.onvoiceschanged = pickVoice; } catch (e2) {}
+    }
+    /* Firefox Android часто не шлёт voiceschanged — опрашиваем несколько секунд */
+    if (IS_FIREFOX) {
+      var _vp = 0, _vi = setInterval(function () {
+        pickVoice();
+        if (voice || ++_vp >= 12) clearInterval(_vi);
+      }, 400);
+    }
   }
   function unlockAudio() {
     if (unlocked) return;
@@ -299,8 +325,10 @@
      а ждут конца. Фразы по нажатию пользователя по-прежнему говорятся сразу. */
   var spGen = 0, prioOn = false, prioTimer = null, deferredSay = [];
   function inGesture() {
-    var ua = navigator.userActivation;
-    return !ua || ua.isActive === undefined ? true : !!ua.isActive;
+    try {
+      var ua = navigator.userActivation;
+      return !ua || ua.isActive === undefined ? true : !!ua.isActive;
+    } catch (e) { return true; }
   }
   function endPrio(gen, drop) {
     if (gen != null && gen !== spGen && prioOn) return;
@@ -568,7 +596,8 @@
   })();
   /* Brave: распознавание речи не работает (start() зависает/ошибка), голоса синтеза скрыты защитой
      от отпечатков — голос молчит. Прячем микрофон и предлагаем открыть сайт в Chrome. */
-  var IS_BRAVE = !!(navigator.brave && typeof navigator.brave.isBrave === 'function');
+  var IS_BRAVE = false;
+  try { IS_BRAVE = !!(navigator.brave && typeof navigator.brave.isBrave === 'function'); } catch (e) {}
   function chromeIntentUrl() {
     var u = location.href.replace(/#.*$/, '');
     return 'intent://' + location.host + location.pathname + location.search +
@@ -623,70 +652,119 @@
     if (Date.now() - last < 24 * 3600 * 1000) return;
     ls('vg-tts-hint', Date.now());
     window.__vgTtsHint = why || 'tts';
-    var noRu = why === 'нет русского голоса';
-    var box = sheet(noRu ? 'Нет русского голоса' : 'Нет голоса на телефоне',
-      '<p class="lead">' + (noRu ? 'На этом телефоне нет русского голоса в браузере — откройте в Chrome.' : 'Телефон не смог прочитать текст вслух.') + '</p>' +
-      (IS_ANDROID && !/Chrome\//.test(UA) || IS_BRAVE || noRu ? (IS_ANDROID ? '<a class="btn btn-grad" id="tts-chrome" href="' + esc(chromeIntentUrl()) + '">Открыть в Chrome</a>' : '') +
-        '<button type="button" class="btn btn-card" id="tts-copy" style="margin-top:10px">📋 Скопировать ссылку</button>' : '') +
+    var ff = !!IS_FIREFOX, noRu = why === 'нет русского голоса' || why === 'firefox';
+    var lead = ff
+      ? 'В Firefox голос берётся из настроек телефона: Настройки → Специальные возможности → Синтез речи → Язык: Русский, или откройте в Chrome.'
+      : (noRu ? 'На этом телефоне нет русского голоса в браузере — откройте в Chrome.' : 'Телефон не смог прочитать текст вслух.');
+    var box = sheet(ff ? 'Голос в Firefox' : (noRu ? 'Нет русского голоса' : 'Нет голоса на телефоне'),
+      '<p class="lead">' + lead + '</p>' +
+      (IS_ANDROID ? '<a class="btn btn-grad" id="tts-chrome" href="' + esc(chromeIntentUrl()) + '">Открыть в Chrome</a>' : '') +
+      '<button type="button" class="btn btn-card" id="tts-copy" style="margin-top:10px">📋 Скопировать ссылку</button>' +
+      (ff ? '<p class="fine" style="margin-top:10px">Пока язык синтеза не русский, Firefox может читать «по-китайски». В этом случае лучше открыть сайт в Chrome.</p>' :
       '<p class="fine" style="margin-top:10px">Если и в Chrome молчит:</p>' +
       '<ol class="fine" style="text-align:left;line-height:1.5">' +
       '<li>Настройки Android → Специальные возможности (или Система → Язык и ввод) → «Синтез речи».</li>' +
       '<li>Движок: «Синтезатор речи Google».</li>' +
       '<li>⚙️ → «Установка голосовых данных» → Русский → скачать.</li>' +
-      '<li>Проверьте громкость мультимедиа.</li></ol>');
+      '<li>Проверьте громкость мультимедиа.</li></ol>'));
     var el = (box && box.el) || document;
     var c = el.querySelector('#tts-copy'); if (c) c.addEventListener('click', copyLink);
   }
   function checkRuVoices() {
     if (!window.speechSynthesis || muted) return;
-    pickVoice();
-    if (noRuVoice()) ttsHint('нет русского голоса');
+    try { pickVoice(); } catch (e) {}
+    if (noRuVoice()) ttsHint(IS_FIREFOX ? 'firefox' : 'нет русского голоса');
   }
   setTimeout(checkRuVoices, 2500);
 
-  /* «Проверить голос»: говорит «Проверка голоса» прямо в касании и показывает, что ответил телефон */
+  /* «Проверить голос»: панель всегда открывается (все ошибки ловим), в Firefox без
+     подтверждённого русского голоса не говорим — иначе системный TTS может читать по-китайски. */
   function voiceCheck() {
-    var SS = window.speechSynthesis;
-    var all = []; try { all = SS ? SS.getVoices() || [] : []; } catch (e) {}
-    var ru = all.filter(function (v) { return /^ru/i.test(v.lang || ''); });
-    var ev = { start: false, end: false, error: '' };
-    if (recState && recState !== 'idle') hardStopRec();
-    if (SS && window.SpeechSynthesisUtterance) {
-      var busyC = false; try { busyC = SS.speaking || SS.pending; if (busyC) SS.cancel(); } catch (e) {}
-      spGen++;
-      var u = new SpeechSynthesisUtterance('Проверка голоса. Если вы это слышите, голос работает.');
-      u.lang = 'ru-RU'; u.rate = 1; var vv = ruVoice(); if (vv) { try { u.voice = vv; } catch (e) {} }
-      u.onstart = function () { ev.start = true; draw(); };
-      u.onend = function () { ev.end = true; draw(); };
-      u.onerror = function (e) { ev.error = (e && e.error) || 'error'; draw(); };
-      window.__vgUtt = (window.__vgUtt || []).concat([u]).slice(-12);
-      var go1 = function () { try { SS.speak(u); } catch (e) { ev.error = 'speak: ' + e.message; draw(); } };
-      if (busyC) setTimeout(go1, 150); else go1();
+    var SS = null, all = [], ru = [], ev = { start: false, end: false, error: '' }, box = null, waited = false, threw = '';
+    try {
+      try { if (typeof recState !== 'undefined' && recState && recState !== 'idle') hardStopRec(); } catch (e) {}
+      SS = window.speechSynthesis;
+      try { pickVoice(); } catch (e) {}
+      try { all = (voicesAll && voicesAll.length ? voicesAll : (SS && SS.getVoices()) || []) || []; } catch (e) { all = voicesAll || []; }
+      ru = all.filter(isRuVoice);
+      var canSpeak = !muted && !noRuVoice() && SS && window.SpeechSynthesisUtterance;
+      if (canSpeak) {
+        var busyC = false;
+        try { busyC = !!(SS.speaking || SS.pending); if (busyC) SS.cancel(); } catch (e) {}
+        spGen++;
+        var u = new SpeechSynthesisUtterance('Проверка голоса. Если вы это слышите, голос работает.');
+        u.lang = 'ru-RU'; u.rate = 1;
+        var vv = ruVoice(); if (vv) { try { u.voice = vv; } catch (e) {} }
+        u.onstart = function () { ev.start = true; try { draw(); } catch (e) {} };
+        u.onend = function () { ev.end = true; try { draw(); } catch (e) {} };
+        u.onerror = function (e) { ev.error = (e && e.error) || 'error'; try { draw(); } catch (e2) {} };
+        window.__vgUtt = (window.__vgUtt || []).concat([u]).slice(-12);
+        var go1 = function () { try { SS.speak(u); } catch (e) { ev.error = 'speak: ' + (e && e.message || e); try { draw(); } catch (e2) {} } };
+        if (busyC) setTimeout(go1, 150); else go1();
+      } else if (IS_FIREFOX && noRuVoice()) {
+        ev.error = ev.error || 'no-ru-voice';
+      }
+    } catch (e) { threw = String((e && e.message) || e); }
+    try {
+      box = sheet('Проверка голоса', '<div id="vchk" class="fine" style="text-align:left;line-height:1.6"></div>');
+    } catch (e) {
+      threw = (threw ? threw + '; ' : '') + 'sheet: ' + ((e && e.message) || e);
+      try {
+        var fb = document.createElement('div'); fb.className = 'sheet'; fb.id = 'vchk-fb';
+        fb.innerHTML = '<div class="box"><h2>Проверка голоса</h2><div id="vchk" class="fine"></div><button type="button" class="btn btn-glass" data-close>Закрыть</button></div>';
+        document.body.appendChild(fb);
+        fb.addEventListener('click', function (ev2) { if (ev2.target.getAttribute('data-close') != null) fb.remove(); });
+        box = { el: fb };
+      } catch (e2) {}
     }
-    var box = sheet('Проверка голоса', '<div id="vchk" class="fine" style="text-align:left;line-height:1.6"></div>');
-    var waited = false;
-    setTimeout(function () { waited = true; draw(); }, 2000);
+    setTimeout(function () { waited = true; try { draw(); } catch (e) {} }, 2000);
     function yn(b) { return b ? '✅ да' : '❌ нет'; }
+    function browserName() {
+      if (IS_BRAVE) return 'Brave ⚠️ — голос и микрофон в нём не работают, откройте в Chrome';
+      if (IS_FIREFOX) return 'Firefox';
+      if (/Chrome\//.test(UA) && !/Edg\//.test(UA)) return 'Chrome';
+      return 'другой';
+    }
+    function voiceLines() {
+      if (!all.length) return 'нет (список пуст)';
+      return all.slice(0, 12).map(function (v, i) {
+        return (i + 1) + '. «' + esc(v.name || '—') + '» lang=' + esc(v.lang || '∅') + (isRuVoice(v) ? ' ← русский' : '');
+      }).join('<br>');
+    }
     function draw() {
-      var el = box && box.el ? box.el.querySelector('#vchk') : document.getElementById('vchk');
+      var el = null;
+      try { el = (box && box.el && box.el.querySelector) ? box.el.querySelector('#vchk') : document.getElementById('vchk'); } catch (e) {}
       if (!el) return;
-      var bad = !SS || ev.error || (waited && !ev.start);
+      var ffBad = IS_FIREFOX && (noRuVoice() || (waited && !ev.start));
+      var bad = !SS || ev.error || (waited && !ev.start) || ffBad;
+      var hint = '';
+      if (IS_FIREFOX && bad) {
+        hint = '<p class="lead" style="margin-top:10px">В Firefox голос берётся из настроек телефона: Настройки → Специальные возможности → Синтез речи → Язык: Русский, или откройте в Chrome.</p>' +
+          (IS_ANDROID ? '<a class="btn btn-grad" href="' + esc(chromeIntentUrl()) + '" style="margin-top:8px">Открыть в Chrome</a>' : '') +
+          '<button type="button" class="btn btn-card" id="vchk-copy" style="margin-top:8px">📋 Скопировать ссылку</button>';
+      } else if (bad) {
+        hint = '<p class="lead" style="margin-top:10px">Телефон не произносит текст. Откройте Настройки Android → Специальные возможности (или Система → Язык и ввод) → «Синтез речи». ' +
+          'Выберите «Синтезатор речи Google», нажмите ⚙️ → «Установка голосовых данных» → Русский → скачать. Проверьте громкость мультимедиа.</p>' +
+          (IS_BRAVE || !/Chrome\//.test(UA) ? '<a class="btn btn-grad" href="' + esc(chromeIntentUrl()) + '" style="margin-top:8px">Открыть в Chrome</a>' : '');
+      }
       el.innerHTML =
         '<b>Версия:</b> ' + esc(APP_VER) + '<br>' +
-        '<b>Браузер:</b> ' + (IS_BRAVE ? 'Brave ⚠️ — голос и микрофон в нём не работают, откройте в Chrome' : (/Chrome\//.test(UA) ? 'Chrome' : 'другой')) + '<br>' +
+        '<b>Браузер:</b> ' + browserName() + '<br>' +
         '<b>Синтез речи в браузере:</b> ' + yn(!!SS) + '<br>' +
-        '<b>Голосов:</b> ' + all.length + ', <b>русских:</b> ' + ru.length + (voice ? ' — выбран: ' + esc(voice.name) + ' [' + esc(voice.lang) + ']' : '') + '<br>' +
+        '<b>Голосов:</b> ' + all.length + ', <b>русских:</b> ' + ru.length + (voice ? ' — выбран: ' + esc(voice.name) + ' [' + esc(voice.lang || '∅') + ']' : '') + '<br>' +
+        '<b>Список:</b><br>' + voiceLines() + '<br>' +
         '<b>Звук в приложении:</b> ' + (muted ? '🔇 выключен (нажмите 🔇 вверху справа)' : '🔊 включён') + '<br>' +
-        '<b>Микрофон:</b> ' + (recState && recState !== 'idle' ? 'был включён — выключен' : 'выключен') + '<br>' +
+        '<b>Микрофон:</b> ' + (typeof recState !== 'undefined' && recState && recState !== 'idle' ? 'был включён — выключен' : 'выключен') + '<br>' +
         '<b>Начал говорить:</b> ' + (ev.start ? '✅ да' : (waited ? '❌ нет' : '…')) +
         ' · <b>закончил:</b> ' + (ev.end ? '✅' : '—') +
         (ev.error ? '<br><b>Ошибка:</b> ' + esc(ev.error) : '') +
-        (bad ? '<p class="lead" style="margin-top:10px">Телефон не произносит текст. Откройте Настройки Android → Специальные возможности (или Система → Язык и ввод) → «Синтез речи». ' +
-          'Выберите «Синтезатор речи Google», нажмите ⚙️ → «Установка голосовых данных» → Русский → скачать. Проверьте громкость мультимедиа.</p>' : '') +
-        (IS_BRAVE ? '<a class="btn btn-grad" href="' + esc(chromeIntentUrl()) + '" style="margin-top:8px">Открыть в Chrome</a>' : '') +
+        (threw ? '<br><b>Сбой проверки:</b> ' + esc(threw) : '') +
+        hint +
         '<p class="fine">Сделайте скриншот этого окна и отправьте нам.</p>';
+      var cp = el.querySelector('#vchk-copy');
+      if (cp && !cp._b) { cp._b = 1; cp.addEventListener('click', function () { try { copyLink(); } catch (e) {} }); }
     }
-    draw();
+    try { draw(); } catch (e) {}
   }
 
   /* ---------- город ---------- */
@@ -798,7 +876,8 @@
       if (reuse || (history.state && history.state.vgSheet)) pushed = true;
       else { history.pushState({ vgSheet: true }, ''); pushed = true; }
     } catch (err) {}
-    window.addEventListener('popstate', onPop);
+    /* Firefox иногда шлёт popstate в том же такте, что и pushState, и сразу закрывает окно */
+    setTimeout(function () { if (!closed) window.addEventListener('popstate', onPop); }, 50);
     var api = { el: el, close: close, _cleanup: cleanup, querySelector: function (s) { return el.querySelector(s); }, querySelectorAll: function (s) { return el.querySelectorAll(s); } };
     sheetLive = api;
     return api;
@@ -2803,7 +2882,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v31', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v32', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
