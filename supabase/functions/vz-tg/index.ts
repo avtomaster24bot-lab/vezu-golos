@@ -9,7 +9,7 @@
 //    callback: vgtg:off / vgtg:on — выключить/включить заявки ВЕЗУ — груз в этом чате.
 //    callback: admin:ok:<card> / admin:no:<card> — только из чата админа.
 //    ВЕЗУ — груз: reply админа на уведомление поддержки → ответ пользователю; vgpc:ok/no:<id> — изменение профиля;
-//    уведомления { type: "vg_support", msg }, { type: "vg_profile_change", change } и { type: "vg_undelivered", request } — админу.
+//    уведомления { type: "vg_support", msg }, { type: "vg_profile_change", change }, { type: "vg_undelivered", request } и { type: "vg_new_request", request, drivers, tg } — админу.
 // 2) Уведомление (заголовок x-vz-notify = vz_tg_notify_secret):
 //    { order, tier } — заказы водителям;
 //    { type: "admin_verify", card } — новая заявка админу;
@@ -289,6 +289,31 @@ async function notifyAdminUndelivered(requestId: string) {
   return { sent: 1 };
 }
 
+async function notifyAdminNewRequest(requestId: string, drivers: number, tgN: number) {
+  const { data: chat } = await db.rpc("vz_tg_admin_chat");
+  if (!chat) { console.log("admin telegram not linked, skip new request notify"); return { sent: 0, skipped: "not_linked" }; }
+  const { data: r } = await db.from("vg_requests").select("id, city, cargo, price_tenge, calc_price, tonnage_kg, phone, status, from_addr, to_addr, route_km").eq("id", requestId).maybeSingle();
+  if (!r) return { sent: 0, skipped: "no_request" };
+  if (r.city === "Тестополь-ВЕЗУ") return { sent: 0, skipped: "simulated", simulated: true };
+  const lines = [
+    "🆕 <b>ВЕЗУ — груз: новая заявка</b>",
+    "🏙 " + esc(String(r.city || "")),
+    "📦 " + esc([r.cargo, r.tonnage_kg ? r.tonnage_kg + " кг" : "", r.price_tenge != null ? r.price_tenge + " ₸" : "цена договорная", r.calc_price ? "калькулятор ≈ " + r.calc_price + " ₸" : ""].filter(Boolean).join(" · ")),
+  ];
+  if (r.from_addr || r.to_addr) lines.push("🧭 " + esc([r.from_addr, r.to_addr].filter(Boolean).join(" → ") + (r.route_km ? " · " + r.route_km + " км" : "")));
+  if (r.phone) lines.push("📞 " + esc(fmtPh(r.phone)));
+  lines.push(drivers > 0
+    ? "🚚 Подходящих водителей: " + drivers + (tgN > 0 ? " (в Telegram: " + tgN + ")" : " (в Telegram никто не подключён)")
+    : "⚠️ В этом городе нет подходящих одобренных водителей — заявку пока никто не увидит.");
+  lines.push("🆔 " + String(r.id).slice(0, 8));
+  const res = await tg("sendMessage", {
+    chat_id: chat, text: lines.join("\n"), parse_mode: "HTML", disable_web_page_preview: true,
+    reply_markup: { inline_keyboard: [[{ text: "Открыть админку", url: GOLOS + "admin.html?tab=requests" }]] },
+  });
+  if (!res.ok) { console.log("new request admin notify failed", res.error_code || res.description || "unknown"); return { sent: 0 }; }
+  return { sent: 1 };
+}
+
 async function onCallback(q: Record<string, any>) {
   const id = String(q.id ?? "");
   const chat = q.message && q.message.chat ? q.message.chat.id : q.from && q.from.id;
@@ -474,6 +499,10 @@ Deno.serve(async (req) => {
     if (typ === "vg_undelivered") {
       if (!/^[0-9a-f-]{36}$/.test(String(body.request ?? ""))) return new Response("bad", { status: 400 });
       return ok(await notifyAdminUndelivered(String(body.request)));
+    }
+    if (typ === "vg_new_request") {
+      if (!/^[0-9a-f-]{36}$/.test(String(body.request ?? ""))) return new Response("bad", { status: 400 });
+      return ok(await notifyAdminNewRequest(String(body.request), Number(body.drivers ?? 0) || 0, Number(body.tg ?? 0) || 0));
     }
     if (typ === "vg_support") {
       if (!/^[0-9a-f-]{36}$/.test(String(body.msg ?? ""))) return new Response("bad", { status: 400 });

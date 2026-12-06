@@ -471,7 +471,8 @@
   function counts() {
     var pend = state.drivers.filter(isRegPending).length;
     var sup = state.support.reduce(function (a, t) { return a + (t.unread || 0); }, 0);
-    return { pending: pend, changes: state.changes.length, support: sup };
+    var openReq = state.requests.filter(function (r) { return r.status === 'open' && r.city !== 'Тестополь-ВЕЗУ'; }).length;
+    return { pending: pend, changes: state.changes.length, support: sup, open: openReq };
   }
   var LIMITS = { requests: 30, drivers: 30, support: 30 };
   function lim(k) { return LIMITS[k]; }
@@ -481,7 +482,7 @@
   function appHtml() {
     var c = counts();
     var tabs = '<div class="admin-tabs">' +
-      [['pending', 'На проверке', c.pending], ['changes', 'Изменения', c.changes], ['drivers', 'Водители', 0], ['requests', 'Заявки', 0],
+      [['pending', 'На проверке', c.pending], ['changes', 'Изменения', c.changes], ['drivers', 'Водители', 0], ['requests', 'Заявки', c.open],
         ['support', 'Поддержка', c.support], ['consents', 'Согласия', 0], ['log', 'Журнал', 0]].map(function (t) {
         return '<button type="button" class="btn ' + (state.tab === t[0] ? 'btn-grad' : 'btn-card') + '" data-tab="' + t[0] + '" id="tab-' + t[0] + '">' + t[1] + (t[2] ? ' <span class="tabn">' + t[2] + '</span>' : '') + '</button>';
       }).join('') + '</div>';
@@ -913,7 +914,7 @@
       state.bot = (st && st.bot) || 'vezu_orders_bot';
       if (login && /^[a-f0-9]{32}$/.test(login)) { redeem(login); return; }
       if (state.session) {
-        return rpc('vg_admin_session_ok', { p_session: state.session }).then(function () { loadAll(); setInterval(function () { if (state.session && !document.hidden && state.tab === 'support') loadAll(); }, 30000); }).catch(function () {
+        return rpc('vg_admin_session_ok', { p_session: state.session }).then(function () { loadAll(); setInterval(function () { if (state.session && !document.hidden && (state.tab === 'support' || state.tab === 'requests' || state.tab === 'pending')) loadAll(); }, 30000); }).catch(function () {
           state.session = null; ls('vg-admin-session', null); render();
         });
       }

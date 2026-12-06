@@ -247,7 +247,7 @@
     });
   }
 
-  var APP_VER = 'v45';
+  var APP_VER = 'v46';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -1232,7 +1232,7 @@
       'c-cargo': 'Что везти? Мебель, стройматериалы, переезд, техника или свой вариант. Можно пропустить.',
       'c-route': 'Маршрут, если хотите: откуда и куда везти. Посчитаю километры и примерную цену. Можно пропустить.',
       'c-price': 'Ваша цена в тенге. Можно сказать голосом или выбрать договорную.',
-      'c-phone': 'Назовите или введите ваш телефон и нажмите Отправить.',
+      'c-phone': 'Назовите или введите ваш телефон и нажмите Далее. Заявку вы отправите на следующем шаге.',
       'c-confirm': confirmSay(),
       'c-wait': 'Ищем машину. Ждём отклик водителя.',
       'c-offer': (state.offers[0] ? ('Водитель предлагает ' + priceSay(state.offers[0].price_tenge)) : 'Водитель предложил свою цену.'),
@@ -1619,7 +1619,7 @@
     } else if (state.screen === 'c-phone') {
       h = '<h1>Ваш <span>телефон</span></h1><p class="lead">Чтобы водитель мог позвонить</p>' +
         '<label class="fld"><span>Телефон</span><input class="inp" id="phone" inputmode="tel" type="tel" placeholder="+7 7__ ___ __ __" value="' + esc(fmtPhone(state.phone)) + '"></label>' +
-        '<button type="button" class="btn btn-grad btn-xl" id="gosend">Отправить</button>';
+        '<button type="button" class="btn btn-grad btn-xl" id="gosend">Далее — проверить заявку</button><p class="fine">Заявка уйдёт водителям после кнопки «Отправить заявку» на следующем экране.</p>';
     } else if (state.screen === 'c-confirm') {
       h = '<h1>Проверьте <span>заявку</span></h1><p class="lead">Если всё верно — отправим водителям вашего города</p>' +
         '<div class="summary">' + confirmLines().map(function (x) {
@@ -1629,12 +1629,16 @@
           (state.price !== routeEst() ? '<button type="button" class="btn btn-card" id="rt-useest">Поставить ' + esc(priceFmt(routeEst())) + '</button>' : '<p class="fine">Ваша цена совпадает с примерной</p>') + '</div>' : '') +
         '<button type="button" class="btn btn-say" id="sayreq" aria-label="Прослушать заявку голосом">🔊 Прослушать заявку</button>' +
         '<p style="text-align:center;margin:-4px 0 12px"><button type="button" class="vgchk" data-vgchk>🔈 Проверить голос</button></p>' +
-        '<button type="button" class="btn btn-grad btn-xl" id="goconfirm">✅ Всё верно, отправить</button>' +
+        '<button type="button" class="btn btn-grad btn-xl" id="goconfirm">✅ Отправить заявку водителям</button>' +
         '<button type="button" class="btn btn-glass" id="fixreq">✏️ Исправить</button>' +
         clientAlertsBlock();
     } else if (state.screen === 'c-wait') {
       h = '<div class="search"><div class="radar" aria-hidden="true"></div>' +
         '<div class="clock" id="clock">' + esc(clockText()) + '</div><p class="status">Ищем машину…</p></div>' +
+        (state.sentInfo && state.req && String(state.req.id).slice(0, 8) === state.sentInfo.id
+          ? '<p class="notice sent-ok" id="sent-ok">✅ Заявка №' + esc(state.sentInfo.id) + ' отправлена' +
+            (state.sentInfo.drivers === 0 ? '. Сейчас в вашем городе нет подключённых водителей — заявку увидят, как только они появятся. Администратор уведомлён.'
+              : (state.sentInfo.drivers > 0 ? '. Подходящих водителей в городе: ' + state.sentInfo.drivers + '.' : '.')) + '</p>' : '') +
         clientAlertsBlock() +
         '<button type="button" class="btn btn-warn" id="cancelreq">Отменить заявку</button>';
     } else if (state.screen === 'c-offer') {
@@ -1747,7 +1751,10 @@
     } else if (state.screen === 'd-taken' && state.taken) {
       h = driverWorkHtml();
     }
-    if (state.err) h += '<p class="err">' + esc(state.err) + '</p>';
+    if (state.err) {
+      if (state.screen === 'c-confirm') h = '<p class="err err-top" id="send-err" role="alert">' + esc(state.err) + '</p>' + h;
+      else h += '<p class="err">' + esc(state.err) + '</p>';
+    }
     if (state.role === 'driver') {
       if (state.screen === 'd-feed') fetchRoutes((state.feed || []).map(function (r) { return r.id; }));
       if (state.screen === 'd-taken' && state.taken && state.taken.id) fetchRoutes([state.taken.id]);
@@ -1941,18 +1948,33 @@
       openActiveRequest(true); return;
     }
     if (!state.tons) { go('c-tons'); return; }
+    if (state.sending) return;
+    state.sending = true; state.err = '';
+    var goBtn = $('goconfirm'); if (goBtn) { goBtn.disabled = true; goBtn.textContent = 'Отправляем…'; }
+    var slow = setTimeout(function () { if (state.sending) toast('Отправляем заявку, подождите…'); }, 4000);
     (window.VGCalc ? VGCalc.beforeCreate() : Promise.resolve()).then(function () { return rpc('vg_create_request', {
       p_dev: devToken(), p_phone: ph, p_tonnage: state.tons, p_city: getCity(),
       p_cargo: state.cargo || '', p_price: state.price == null ? null : state.price,
       p_route: routePayload()
     }); }).then(function (r) {
+      clearTimeout(slow); state.sending = false;
+      if (!r || !r.id) throw new Error('Заявка не отправилась: сервер не вернул номер. Попробуйте ещё раз');
       if (window.VGCalc) VGCalc.clear();
       state.route = null; rtActive = 'from';
       state.req = r; setTickFrom(r); state.left = waitLeft(); state.waitExpired = state.left <= 0; state.offers = []; state.match = null;
+      state.sentInfo = { id: String(r.id).slice(0, 8), drivers: typeof r.drivers === 'number' ? r.drivers : null };
       persistActive();
       go('c-wait'); startWait();
+      toast('✅ Заявка №' + state.sentInfo.id + ' отправлена');
       maybeAskPush(true);
-    }).catch(function (e) { state.err = e.message; render(); });
+    }).catch(function (e) {
+      clearTimeout(slow); state.sending = false;
+      var msg = (e && e.message) || 'Ошибка';
+      if (/Failed to fetch|NetworkError|aborted|Load failed/i.test(msg)) msg = 'Нет связи, заявка НЕ отправлена. Проверьте интернет и нажмите ещё раз';
+      else msg = 'Заявка НЕ отправлена: ' + msg;
+      state.err = msg; render(); toast(msg);
+      var er = $('send-err'); if (er && er.scrollIntoView) er.scrollIntoView({ block: 'center' });
+    });
   }
 
   function createdTick(req) {
@@ -3146,7 +3168,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v45', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v46', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
