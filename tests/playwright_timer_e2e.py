@@ -23,7 +23,7 @@ TIMER_PLATE = os.environ.get("VG_TIMER_PLATE", "T135U02")
 
 def shot_timer(page, name):
     path = os.path.join(OUT, f"{STAMP}-timer-{name}.png")
-    page.screenshot(path=path, full_page=True)
+    __import__("vg_rand").screenshot(page, path)
     print("SHOT", path)
     return path
 

@@ -21,7 +21,7 @@ DRV_PHONE = os.environ.get("VG_WALINK_DRV", "+7 700 091 06 48")
 CLI_PHONE = os.environ.get("VG_WALINK_CLI", "+7 700 091 06 49")
 DRV_DIGITS = "77000910648"
 CLI_DIGITS = "77000910649"
-PLATE = os.environ.get("VG_WALINK_PLATE", "WALNK01")
+PLATE = "WA%05dKZ" % __import__("random").randint(0, 99999)
 APP = "https://avtomaster24bot-lab.github.io/vezu-golos/"
 KEY_FILE = "/tmp/vg-walink-drv-key.txt"
 SESSION_FILE = "/workspace/secrets/vg-admin-session-e2e.txt"
@@ -209,14 +209,15 @@ def main():
         ctx.close(); br.close()
 
         # 2) Client ↔ driver contact buttons after a take, test city only.
-        drv_key = ""
-        if os.path.exists(KEY_FILE):
-            drv_key = open(KEY_FILE).read().strip()
-        if not drv_key:
+        # каждый прогон — свежий одобренный тестовый водитель (сохранённый мог остаться с заявкой в работе)
+        global DRV_DIGITS
+        if os.environ.get("VG_UI_REGISTER"):
             drv_key = register_driver(p, phone=DRV_PHONE, plate=PLATE)
-            open(KEY_FILE, "w").write(drv_key)
-        print("DRV_KEY", drv_key)
-        approve_test_driver(PLATE, DRV_DIGITS)
+            approve_test_driver(PLATE, DRV_DIGITS)
+        else:
+            import vg_common_20261206 as C
+            d = C.make_driver(approve=True, plate=PLATE)
+            drv_key, DRV_DIGITS = json.dumps(d["key"]), d["phone"]
 
         cbr, cctx, cli = launch(p, extras=WA_HOOK)
         block_wa(cctx)

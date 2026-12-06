@@ -35,7 +35,7 @@ def shot(page, name):
     page.evaluate("() => window.scrollTo(0, 0)")
     page.wait_for_timeout(200)
     path = os.path.join(OUT, f"{STAMP}-undel-{len(SHOTS)+1:02d}-{name}.png")
-    page.screenshot(path=path, full_page=True)
+    __import__("vg_rand").screenshot(page, path)
     SHOTS.append(path)
     print("SHOT", path)
     return path

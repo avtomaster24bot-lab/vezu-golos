@@ -148,7 +148,11 @@ def fill_client_request(cli, *, cargo="мебель", price=10000, wait_q=""):
     close_overlays(cli)
     if cli.locator("[data-agree], [data-decline], .clock, #dodone, #dodeliver").count() and not cli.locator("[data-ton='3000']").count():
         return
-    cli.wait_for_selector("[data-ton='3000']")
+    try:
+        cli.wait_for_selector("[data-ton='3000']")
+    except Exception:
+        print("FILL_DEBUG", cli.url, cli.inner_text("body")[:700].replace("\n", " / "))
+        raise
     if cli.locator("#dodone, [data-star], .clock, [data-agree]").count() and "в работе" in cli.inner_text("body").lower():
         return
     cli.locator("[data-ton='3000']").click()

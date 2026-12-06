@@ -20,7 +20,7 @@ DRV = ("+7 700 091 39 01", "T139S01", "/tmp/vg-stale-drv1.txt")
 def shot(page, name):
     page.evaluate("() => window.scrollTo(0, 0)"); page.wait_for_timeout(150)
     path = os.path.join(O.OUT, f"{O.STAMP}-stale-{len(SHOTS)+1:02d}-{name}.png")
-    page.screenshot(path=path, full_page=True)
+    __import__("vg_rand").screenshot(page, path)
     SHOTS.append(path); print("SHOT", path)
 
 

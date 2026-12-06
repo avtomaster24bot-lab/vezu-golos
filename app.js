@@ -246,7 +246,7 @@
     });
   }
 
-  var APP_VER = 'v38';
+  var APP_VER = 'v39';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -2527,6 +2527,19 @@
     resetTitle();
   }
   function showReqAlert(r, n, sayText, needTap) {
+    /* Открыто окно (своя цена, поддержка, профиль) — всплывашка закрыла бы его кнопки.
+       Голос и вибрация уже прозвучали; карточку покажем, как только окно закроют (не дольше 30 с). */
+    clearInterval(showReqAlert.w);
+    if (document.querySelector('.sheet')) {
+      var t0 = Date.now();
+      showReqAlert.w = setInterval(function () {
+        if (Date.now() - t0 > 30000) { clearInterval(showReqAlert.w); return; }
+        if (document.querySelector('.sheet')) return;
+        clearInterval(showReqAlert.w);
+        if (state.role === 'driver' && !isActiveWork(state.taken)) showReqAlert(r, n, sayText, needTap);
+      }, 700);
+      return;
+    }
     closeReqAlert();
     var el = document.createElement('div');
     el.id = 'vg-alert'; el.className = 'vg-alert'; el.setAttribute('role', 'alertdialog'); el.setAttribute('aria-live', 'assertive');
@@ -3044,7 +3057,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v38', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v39', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();

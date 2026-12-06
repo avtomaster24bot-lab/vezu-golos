@@ -195,7 +195,8 @@ h1 span{background:linear-gradient(90deg,var(--acc1),var(--acc2));-webkit-backgr
 .mine-offers .card-mine .btn{min-height:48px;font-size:16px;width:100%}
 
 /* Новая заявка: всплывающая карточка сверху */
-.vg-alert{position:fixed;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:70;
+/* 06.12: всплывашка новой заявки ниже окон (.sheet z40) — не закрывает «Предложить», «Отправить» и т.п. */
+.vg-alert{position:fixed;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:39;
   width:min(520px,calc(100% - 20px));background:#1c1648;border:2px solid var(--acc2);border-radius:22px;padding:14px 14px 12px;
   box-shadow:0 14px 40px #000a;animation:vgAlertIn .28s ease-out}
 @keyframes vgAlertIn{from{transform:translate(-50%,40px);opacity:0}to{transform:translate(-50%,0);opacity:1}}
