@@ -34,3 +34,13 @@
 #goconfirm{position:sticky;bottom:12px;z-index:6;box-shadow:0 8px 24px rgba(0,0,0,.45)}
 .err-top{background:rgba(255,80,80,.14);border:1px solid var(--danger);border-radius:14px;padding:12px 14px;font-weight:700}
 .sent-ok{margin:0 0 12px}
+
+
+/* v50: тоннажи, которые есть в городе */
+.ton-flag{display:block;font-weight:600;font-size:13px;margin-top:4px;opacity:.9}
+.ton-ok .ton-flag{color:#9ee6b5}
+.ton-miss .ton-flag{color:#f6c36a}
+.cap-hint{margin:8px 0 10px;color:#cde9d6;font-size:16px}
+.cap-hint.cap-none{color:#f6c36a}
+.cap-actions{display:flex;flex-direction:column;gap:8px;margin:12px 0 0}
+.sent-ok.sent-warn{border:1px solid #f6c36a}

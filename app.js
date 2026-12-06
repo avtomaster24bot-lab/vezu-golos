@@ -129,6 +129,70 @@
   }
   function tonLabel(kg) { var t = TONS.filter(function (x) { return x.kg === kg; })[0]; return t ? t.label : (kg + ' кг'); }
   function tonSay(kg) { var t = TONS.filter(function (x) { return x.kg === kg; })[0]; return t ? t.say : ''; }
+  function capItems(cap) { return (cap && Array.isArray(cap.items)) ? cap.items : []; }
+  function capMax(cap) {
+    if (!cap) return null;
+    if (cap.max_kg != null) return +cap.max_kg;
+    var m = 0;
+    capItems(cap).forEach(function (x) { if (+x.kg > m) m = +x.kg; });
+    return m || null;
+  }
+  function capHas(cap, kg) { var m = capMax(cap); return m != null && kg <= m; }
+  function tonShort(kg) { return String(tonLabel(kg) || ('до ' + kg + ' кг')).replace(/^До\s+/i, 'до '); }
+  function capListPhrase(cap) {
+    var kgs = capItems(cap).map(function (x) { return +x.kg; }).filter(Boolean).sort(function (a, b) { return b - a; });
+    var names = kgs.map(tonShort);
+    if (!names.length) return '';
+    if (names.length === 1) return names[0];
+    return names.slice(0, -1).join(', ') + ' и ' + names[names.length - 1];
+  }
+  function capMismatchText(city, want, cap) {
+    city = city || (cap && cap.city) || getCity() || 'вашем городе';
+    var list = capListPhrase(cap);
+    var wantL = String(tonLabel(want) || (want + ' кг')).replace(/^До\s+/i, '');
+    if (!list) return 'В ' + city + ' сейчас нет подключённых водителей. Заявку увидят, как только они появятся. Администратор уведомлён.';
+    return 'В ' + city + ' сейчас есть машины ' + list + '. На ' + wantL + ' пока нет.';
+  }
+  function loadCityCap(rerender) {
+    var c = getCity();
+    if (!c) { state.cityCap = null; return; }
+    if (state.cityCap && state.cityCap.city === c && !rerender) return;
+    rpc('vg_city_capacity', { p_city: c }).then(function (cap) {
+      state.cityCap = cap;
+      if (state.screen === 'c-tons' || state.screen === 'c-wait' || state.screen === 'c-confirm') render();
+    }).catch(function () {});
+  }
+  function resendWithTons(kg) {
+    unlockAudio();
+    if (!kg || state.sending) return;
+    state.tons = kg;
+    state.reviewing = false;
+    state.req = null;
+    state.sentInfo = null;
+    wipeJobLocal();
+    sendRequest();
+  }
+  function sentOkHtml() {
+    if (!(state.sentInfo && state.req && String(state.req.id).slice(0, 8) === state.sentInfo.id)) return '';
+    var cap = state.sentInfo.capacity || state.cityCap;
+    var drivers = state.sentInfo.drivers;
+    var want = state.tons || (state.req && state.req.tonnage_kg);
+    var mismatch = drivers === 0 && cap && cap.drivers > 0;
+    var none = drivers === 0 && !(cap && cap.drivers > 0);
+    var msg = '✅ Заявка №' + esc(state.sentInfo.id) + ' отправлена';
+    if (mismatch) msg += '. ' + esc(capMismatchText(getCity() || (cap && cap.city), want, cap));
+    else if (none) msg += '. Сейчас в вашем городе нет подключённых водителей — заявку увидят, как только они появятся. Администратор уведомлён.';
+    else if (drivers > 0) msg += '. Подходящих водителей в городе: ' + drivers + '.';
+    else msg += '.';
+    var btns = '';
+    if (mismatch && !state.sentInfo.keep) {
+      btns = '<div class="cap-actions">' + capItems(cap).map(function (x) {
+        return '<button type="button" class="btn btn-grad" data-resend-ton="' + x.kg + '">Отправить как ' + esc(tonLabel(x.kg)) + '</button>';
+      }).join('') +
+        '<button type="button" class="btn btn-glass" id="keepwait">Оставить заявку и ждать</button></div>';
+    }
+    return '<div class="notice sent-ok' + (mismatch ? ' sent-warn' : '') + '" id="sent-ok">' + msg + btns + '</div>';
+  }
   function photoUrl(path) { return path ? BASE + '/storage/v1/object/public/vg_photos/' + path : ''; }
   function plural(n, one, few, many) {
     n = Math.abs(n) % 100; var n1 = n % 10;
@@ -247,7 +311,7 @@
     });
   }
 
-  var APP_VER = 'v49';
+  var APP_VER = 'v50';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -904,6 +968,9 @@
     if (state.me && state.role === 'driver') {
       rpc('vg_register_driver', { p_key: driverKey(), p_phone: state.me.phone, p_plate: state.me.plate || '', p_tonnage: state.me.tonnage_kg, p_city: c, p_consent: CFG.CONSENT || 'vg_driver_v1' })
         .then(function (m) { state.me = m; }).catch(function () {});
+    } else {
+      state.cityCap = null;
+      loadCityCap(true);
     }
   }
   function openCitySheet() {
@@ -912,12 +979,12 @@
     var list = box.querySelector('#clist');
     CITIES.forEach(function (c) {
       var b = document.createElement('button'); b.type = 'button'; b.className = 'qchip' + (c === cur ? ' on' : ''); b.textContent = c;
-      b.addEventListener('click', function () { setCity(c); box.close(); speak('Город ' + c); if (state.screen === 'd-feed') loadFeed(); else if (state.screen === 'd-profile') render(); });
+      b.addEventListener('click', function () { setCity(c); box.close(); speak('Город ' + c); if (state.screen === 'd-feed') loadFeed(); else if (state.screen === 'd-profile' || state.screen === 'c-tons' || state.screen === 'c-confirm') render(); });
       list.appendChild(b);
     });
     box.querySelector('#citygo').addEventListener('click', function () {
       var v = (box.querySelector('#cityother').value || '').trim();
-      if (v.length >= 2) { setCity(v); box.close(); if (state.screen === 'd-profile') render(); }
+      if (v.length >= 2) { setCity(v); box.close(); if (state.screen === 'd-profile' || state.screen === 'c-tons' || state.screen === 'c-confirm') render(); }
     });
   }
   function ensureCity(done) {
@@ -1353,13 +1420,30 @@
 
     var m = {
       'role': 'Вы водитель или вам нужна перевозка?',
-      'c-tons': 'Какой тоннаж нужен? Чем больше тоннаж, тем дороже услуга.',
+      'c-tons': (function () {
+        var base = 'Какой тоннаж нужен? Чем больше тоннаж, тем дороже услуга.';
+        var cap = state.cityCap, city = getCity() || (cap && cap.city);
+        if (cap && cap.drivers > 0 && capListPhrase(cap)) return base + ' В ' + city + ' сейчас есть машины ' + capListPhrase(cap) + '.';
+        if (cap && cap.drivers === 0) return base + ' В ' + (city || 'вашем городе') + ' сейчас нет подключённых водителей.';
+        return base;
+      })(),
       'c-cargo': 'Что везти? Мебель, стройматериалы, переезд, техника или свой вариант. Можно пропустить.',
       'c-route': 'Маршрут, если хотите: откуда и куда везти. Посчитаю километры и примерную цену. Можно пропустить.',
       'c-price': 'Ваша цена в тенге. Можно сказать голосом или выбрать договорную.',
       'c-phone': 'Назовите или введите ваш телефон и нажмите Далее. Заявку вы отправите на следующем шаге.',
       'c-confirm': confirmSay(),
-      'c-wait': 'Ищем машину. Ждём отклик водителя.',
+      'c-wait': (function () {
+        var cap = (state.sentInfo && state.sentInfo.capacity) || state.cityCap;
+        var drivers = state.sentInfo && state.sentInfo.drivers;
+        var want = state.tons || (state.req && state.req.tonnage_kg);
+        if (drivers === 0 && cap && cap.drivers > 0) {
+          return capMismatchText(getCity() || (cap && cap.city), want, cap) + ' Можно отправить другим тоннажем или оставить заявку и ждать.';
+        }
+        if (drivers === 0 && !(cap && cap.drivers > 0)) {
+          return 'Ищем машину. Сейчас в вашем городе нет подключённых водителей. Заявку увидят, как только они появятся. Администратор уведомлён.';
+        }
+        return 'Ищем машину. Ждём отклик водителя.';
+      })(),
       'c-offer': (state.offers[0] ? ('Водитель предлагает ' + priceSay(state.offers[0].price_tenge)) : 'Водитель предложил свою цену.'),
       'c-match': workPrompt(true),
       'c-reopen': 'Водитель отменил заявку. Отправьте водителям снова или закройте её.' + (state.req && state.req.cancel_reason ? ' Причина: ' + state.req.cancel_reason + '.' : ''),
@@ -1387,13 +1471,26 @@
     if (pb) pb.classList.toggle('on', state.role === 'driver' && screen === 'd-profile');
     if (['c-wait', 'c-offer', 'c-list'].indexOf(screen) >= 0) startTick();
     if (screen !== 'c-confirm' && (prioOn || qActive)) { if (qActive) stopQueue(doSpeak === false ? false : true); else endPrio(null, true); }
+    if (screen === 'c-tons' || screen === 'c-confirm' || screen === 'c-wait') loadCityCap();
     if (doSpeak !== false) speak(currentPrompt(), false, { prio: screen === 'c-confirm' });
   }
 
   function tonsHtml(selected) {
+    var cap = (state.role !== 'driver' && (state.screen === 'c-tons' || state.screen === 'c-confirm')) ? state.cityCap : null;
+    var hint = '';
+    if (cap) {
+      if (cap.drivers > 0 && capListPhrase(cap)) {
+        hint = '<p class="cap-hint" id="cap-hint">Сейчас в ' + esc(getCity() || cap.city || 'городе') + ' есть машины ' + esc(capListPhrase(cap)) + '.</p>';
+      } else if (cap.drivers === 0) {
+        hint = '<p class="cap-hint cap-none" id="cap-hint">В ' + esc(getCity() || cap.city || 'городе') + ' сейчас нет подключённых водителей.</p>';
+      }
+    }
     return '<div class="tons stack">' + TONS.map(function (t) {
-      return '<button type="button" class="btn btn-card btn-xl' + (selected === t.kg ? ' on' : '') + '" data-ton="' + t.kg + '">' + esc(t.label) + '</button>';
-    }).join('') + '</div><p class="caption">Чем больше тоннаж, тем дороже услуга</p>';
+      var miss = cap && cap.drivers > 0 && !capHas(cap, t.kg);
+      var ok = cap && capHas(cap, t.kg);
+      return '<button type="button" class="btn btn-card btn-xl' + (selected === t.kg ? ' on' : '') + (miss ? ' ton-miss' : '') + (ok ? ' ton-ok' : '') + '" data-ton="' + t.kg + '">' +
+        esc(t.label) + (miss ? '<small class="ton-flag">пока нет машин</small>' : (ok ? '<small class="ton-flag">есть машины</small>' : '')) + '</button>';
+    }).join('') + '</div>' + hint + '<p class="caption">Чем больше тоннаж, тем дороже услуга</p>';
   }
   function confirmSay() {
     var cargo = state.cargo ? state.cargo : 'не указано';
@@ -1760,10 +1857,7 @@
     } else if (state.screen === 'c-wait') {
       h = '<div class="search"><div class="radar" aria-hidden="true"></div>' +
         '<div class="clock" id="clock">' + esc(clockText()) + '</div><p class="status">Ищем машину…</p></div>' +
-        (state.sentInfo && state.req && String(state.req.id).slice(0, 8) === state.sentInfo.id
-          ? '<p class="notice sent-ok" id="sent-ok">✅ Заявка №' + esc(state.sentInfo.id) + ' отправлена' +
-            (state.sentInfo.drivers === 0 ? '. Сейчас в вашем городе нет подключённых водителей — заявку увидят, как только они появятся. Администратор уведомлён.'
-              : (state.sentInfo.drivers > 0 ? '. Подходящих водителей в городе: ' + state.sentInfo.drivers + '.' : '.')) + '</p>' : '') +
+        sentOkHtml() +
         clientAlertsBlock() +
         '<button type="button" class="btn btn-warn" id="cancelreq">Отменить заявку</button>';
     } else if (state.screen === 'c-offer') {
@@ -1905,6 +1999,16 @@
     });
     var send = $('gosend'); if (send) send.addEventListener('click', goConfirm);
     var conf = $('goconfirm'); if (conf) conf.addEventListener('click', sendRequest);
+    document.querySelectorAll('[data-resend-ton]').forEach(function (b) {
+      b.addEventListener('click', function () { resendWithTons(+b.getAttribute('data-resend-ton')); });
+    });
+    var keep = $('keepwait');
+    if (keep) keep.addEventListener('click', function () {
+      unlockAudio();
+      if (state.sentInfo) state.sentInfo.keep = true;
+      render();
+      toast('Заявка остаётся. Администратор уведомлён.');
+    });
     document.querySelectorAll('[data-vgchk]').forEach(function (b) { b.addEventListener('click', function () { unlocked = true; speechPrimed = true; voiceCheck(); }); });
     var sayr = $('sayreq'); if (sayr) sayr.addEventListener('click', function () {
       /* строго синхронно в обработчике касания — иначе Android Chrome не даст говорить */
@@ -1984,6 +2088,12 @@
     state.tons = kg;
     if (state.screen === 'd-profile') { render(); return; }
     if (state.role === 'driver') { go('d-consent'); return; }
+    var cap = state.cityCap;
+    if (cap && cap.drivers > 0 && !capHas(cap, kg)) {
+      var warn = capMismatchText(getCity() || cap.city, kg, cap);
+      toast(warn);
+      speak(warn);
+    }
     go(state.reviewing ? 'c-confirm' : 'c-cargo');
   }
   function pickCargo(id) {
@@ -2089,7 +2199,8 @@
       if (window.VGCalc) VGCalc.clear();
       state.route = null; rtActive = 'from';
       state.req = r; setTickFrom(r); state.left = waitLeft(); state.waitExpired = state.left <= 0; state.offers = []; state.match = null;
-      state.sentInfo = { id: String(r.id).slice(0, 8), drivers: typeof r.drivers === 'number' ? r.drivers : null };
+      state.sentInfo = { id: String(r.id).slice(0, 8), drivers: typeof r.drivers === 'number' ? r.drivers : null, capacity: r.capacity || state.cityCap || null };
+      if (r.capacity) state.cityCap = r.capacity;
       persistActive();
       go('c-wait'); startWait();
       toast('✅ Заявка №' + state.sentInfo.id + ' отправлена');
@@ -3295,7 +3406,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v49', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v50', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
