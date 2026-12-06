@@ -246,7 +246,7 @@
     });
   }
 
-  var APP_VER = 'v34';
+  var APP_VER = 'v35';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -2939,7 +2939,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v34', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v35', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
