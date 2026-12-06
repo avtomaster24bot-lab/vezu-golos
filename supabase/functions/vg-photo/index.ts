@@ -1,6 +1,6 @@
 // ВЕЗУ Голос: загрузка фото машины в bucket vg_photos.
 // Клиент не в Auth — пишет через эту функцию (проверка ключа водителя, запись service_role).
-// POST { key, image: "data:image/jpeg;base64,..." } → { photo: "<id>/car.jpg" }
+// POST { key, image: "data:image/jpeg;base64,...", mode?: "change" } → { photo: "<id>/car.jpg" }
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const ALLOWED = (Deno.env.get("VZ_ALLOWED_ORIGINS") ?? "https://avtomaster24bot-lab.github.io").split(",").map((s) => s.trim());
@@ -33,7 +33,7 @@ Deno.serve(async (req) => {
   const h = cors(req.headers.get("origin"));
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: h });
   if (req.method !== "POST") return json({ error: "method" }, 405, h);
-  let body: { key?: string; image?: string };
+  let body: { key?: string; image?: string; mode?: string };
   try { body = await req.json(); } catch { return json({ error: "bad_json" }, 400, h); }
   const key = String(body.key ?? "");
   if (!/^[A-Za-z0-9_-]{32,64}$/.test(key)) return json({ error: "bad_key" }, 400, h);
@@ -46,6 +46,16 @@ Deno.serve(async (req) => {
   const { data: drv, error } = await db.from("vg_drivers").select("id, mod_status").eq("key_hash", await sha256hex(key)).maybeSingle();
   if (error) { console.error("select", error); return json({ error: "db" }, 500, h); }
   if (!drv) return json({ error: "no_driver" }, 404, h);
+
+  // mode "change": фото для заявки на изменение профиля — только в хранилище, без старого pending
+  // (путь <id>/c-<время>.jpg; к карточке привязывает vg_profile_change_submit, применяет админ)
+  if (body.mode === "change") {
+    if (drv.mod_status !== "approved") return json({ error: "not_approved" }, 403, h);
+    const cpath = `${drv.id}/c-${Date.now()}.jpg`;
+    const { error: cup } = await db.storage.from("vg_photos").upload(cpath, bytes, { contentType: "image/jpeg", upsert: true });
+    if (cup) { console.error("upload", cup); return json({ error: "upload" }, 500, h); }
+    return json({ photo: cpath, change: true }, 200, h);
+  }
 
   const approved = drv.mod_status === "approved";
   const path = approved ? `${drv.id}/p-${Date.now()}.jpg` : `${drv.id}/car.jpg`;

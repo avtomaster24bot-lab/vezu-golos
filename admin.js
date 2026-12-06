@@ -3,7 +3,7 @@
   'use strict';
   var CFG = window.VG_CFG || {}, BASE = (CFG.SUPABASE_URL || '').replace(/\/$/, ''), KEY = CFG.SUPABASE_KEY || '';
   var TONS = { 500: 'До 500 кг', 1000: 'До 1 тонны', 2000: 'До 2 тонн', 3000: 'До 3 тонн', 5000: 'До 5 тонн' };
-  var state = { session: null, tab: 'pending', pending: [], drivers: [], requests: [], err: '', notice: '', linked: false, bot: 'vezu_orders_bot', login: null };
+  var state = { session: null, tab: 'pending', pending: [], drivers: [], requests: [], changes: [], support: [], consents: null, log: [], openThread: '', threadMsgs: {}, err: '', notice: '', linked: false, bot: 'vezu_orders_bot', login: null };
 
   function ls(k, v) {
     try {
@@ -45,6 +45,14 @@
     if (/need_date|bad_date/.test(m)) return 'Укажите дату оплаты';
     if (/bad_add/.test(m)) return 'Не удалось продлить оплату';
     if (/phone_taken/.test(m)) return 'Этот телефон уже занят';
+    if (/bad_phone/.test(m)) return 'Телефон нужен в формате +7 7XX XXX XX XX';
+    if (/bad_field/.test(m)) return 'Это поле нельзя менять';
+    if (/no_fields|no_changes/.test(m)) return 'Ничего не изменено';
+    if (/no_change/.test(m)) return 'Заявка на изменение не найдена';
+    if (/bad_tonnage/.test(m)) return 'Тоннаж: 500, 1000, 2000, 3000 или 5000 кг';
+    if (/bad_city/.test(m)) return 'Укажите город';
+    if (/bad_text/.test(m)) return 'Введите текст';
+    if (/violates check constraint/.test(m)) return 'Недопустимое значение (проверьте цену от 500 ₸, статус, тоннаж)';
     if (/Failed to fetch|NetworkError/i.test(m)) return 'Нет связи, попробуйте ещё раз';
     return m || 'Ошибка';
   }
@@ -64,9 +72,32 @@
   function session() { return state.session; }
   function logout() { state.session = null; ls('vg-admin-session', null); render(); }
 
+
+  var TON_LIST = [500, 1000, 2000, 3000, 5000];
+  var ST_REQ = { open: 'Открыта', taken: 'В работе', delivered: 'Доставлена', done: 'Выполнена', cancelled: 'Отменена', expired: 'Истекла' };
+  var ST_RESP = { pending: 'ждёт', accepted: 'принят', declined: 'отклонён', withdrawn: 'отозван', expired: 'истёк', superseded: 'заменён' };
+  var FIELD_RU = { name: 'Имя', car: 'Автомобиль', phone: 'Телефон', plate: 'Госномер', tonnage_kg: 'Тоннаж', city: 'Город', photo_path: 'Фото' };
+  function fmtDt(iso) {
+    if (!iso) return '';
+    try { return new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' }); } catch (e) { return ''; }
+  }
   function badge(st) {
     var map = { pending: 'На проверке', approved: 'Одобрен', rejected: 'Отклонён / исправить' };
     return '<span class="badge ' + esc(st || 'pending') + '">' + esc(map[st] || st || '') + '</span>';
+  }
+  function tonSelect(v, f) {
+    return '<select class="inp" data-f="' + f + '">' + TON_LIST.map(function (t) {
+      return '<option value="' + t + '"' + (+v === t ? ' selected' : '') + '>' + esc(TONS[t]) + '</option>';
+    }).join('') + '</select>';
+  }
+  function selOpts(map, cur, f) {
+    return '<select class="inp" data-f="' + f + '">' + Object.keys(map).map(function (k) {
+      return '<option value="' + esc(k) + '"' + (k === cur ? ' selected' : '') + '>' + esc(map[k]) + '</option>';
+    }).join('') + '</select>';
+  }
+  function photoOf(d) {
+    var path = (d.pending && d.pending.photo_path) || d.photo_path;
+    return path ? '<img class="admin-photo" src="' + esc(photoUrl(path)) + '" alt="Фото машины">' : '<p class="admin-meta">Фото ещё нет</p>';
   }
   function livePending(d) {
     var live = (d.phone ? fmtPhone(d.phone) : 'нет телефона') + ' · ' + (d.plate || 'без номера') + ' · ' + (TONS[d.tonnage_kg] || '') + ' · ' + (d.city || '');
@@ -75,17 +106,15 @@
     var pend = (p.phone ? fmtPhone(p.phone) : '') + ' · ' + (p.plate || '') + ' · ' + (TONS[p.tonnage_kg] || '') + ' · ' + (p.city || '');
     return '<p class="admin-meta">Сейчас: ' + esc(live) + '</p><p class="admin-meta">Новые данные: ' + esc(pend) + '</p>';
   }
-  function photoOf(d) {
-    var path = (d.pending && d.pending.photo_path) || d.photo_path;
-    return path ? '<img class="admin-photo" src="' + esc(photoUrl(path)) + '" alt="Фото машины">' : '<p class="admin-meta">Фото ещё нет</p>';
-  }
   function driverForm(d) {
     var p = d.pending || {};
     return '<div class="fld-row">' +
+      '<label class="fld"><span>Имя</span><input class="inp" data-f="name" value="' + esc(d.name || '') + '"></label>' +
+      '<label class="fld"><span>Автомобиль</span><input class="inp" data-f="car" value="' + esc(d.car || '') + '"></label>' +
       '<label class="fld"><span>Телефон</span><input class="inp" data-f="phone" value="' + esc(fmtPhone(p.phone || d.phone)) + '"></label>' +
       '<label class="fld"><span>Госномер</span><input class="inp" data-f="plate" value="' + esc(p.plate || d.plate || '') + '"></label>' +
       '<label class="fld"><span>Город</span><input class="inp" data-f="city" value="' + esc(p.city || d.city || '') + '"></label>' +
-      '<label class="fld"><span>Тоннаж, кг</span><input class="inp" data-f="tonnage_kg" inputmode="numeric" value="' + esc(String(p.tonnage_kg || d.tonnage_kg || '')) + '"></label>' +
+      '<label class="fld"><span>Тоннаж</span>' + tonSelect(p.tonnage_kg || d.tonnage_kg, 'tonnage_kg') + '</label>' +
       '</div>';
   }
   function readPatch(card) {
@@ -93,8 +122,20 @@
     var tons = parseInt(get('tonnage_kg'), 10);
     return { phone: get('phone'), plate: get('plate'), city: get('city'), tonnage_kg: tons || null };
   }
-
-
+  /* поля, изменённые админом относительно живой карточки */
+  function driverEdits(card, d) {
+    var get = function (f) { var el = card.querySelector('[data-f="' + f + '"]'); return el ? el.value : null; };
+    var out = {};
+    var nm = get('name'); if (nm != null && nm.trim() !== (d.name || '')) out.name = nm.trim();
+    var cr = get('car'); if (cr != null && cr.trim() !== (d.car || '')) out.car = cr.trim();
+    var ph = get('phone'); if (ph != null && phoneDigits(ph) !== phoneDigits(d.phone)) out.phone = ph;
+    var pl = get('plate'); if (pl != null && pl.trim().toUpperCase() !== String(d.plate || '').toUpperCase()) out.plate = pl.trim();
+    var ct = get('city'); if (ct != null && ct.trim() !== (d.city || '')) out.city = ct.trim();
+    var tn = parseInt(get('tonnage_kg'), 10); if (tn && tn !== d.tonnage_kg) out.tonnage_kg = tn;
+    var ms = get('mod_status'); if (ms && ms !== d.mod_status) out.mod_status = ms;
+    var mr = get('mod_reason'); if (mr != null && mr !== (d.mod_reason || '')) out.mod_reason = mr;
+    return out;
+  }
   function fmtPaidDate(iso) {
     if (!iso) return '';
     var d = new Date(iso);
@@ -118,49 +159,149 @@
       '</div></div>';
   }
 
-    function driverCardHtml(d, withForm) {
+
+  function driverCardHtml(d, withForm) {
     var reason = d.mod_reason ? '<p class="admin-meta">Комментарий: ' + esc(d.mod_reason) + '</p>' : '';
+    var fix = d.fix ? '<p class="notice fixwait">✏️ Ждём исправления от водителя: ' + esc(d.fix.comment) + ' (' + esc(fmtDt(d.fix.at)) + ')</p>' : '';
+    var info = '<p class="admin-meta">' + [
+      d.name ? esc(d.name) : '', d.car ? esc(d.car) : '',
+      'Telegram: ' + (d.tg_bound ? 'подключён' : 'нет'),
+      'Push: ' + (d.subs || 0),
+      d.rating && d.rating.n ? ('Оценка: ' + esc(d.rating.avg) + ' (' + d.rating.n + ')') : ''
+    ].filter(Boolean).join(' · ') + '</p>';
+    var more = '<details class="admin-more"><summary>Статус, блокировка</summary>' +
+      '<div class="fld-row">' +
+      '<label class="fld"><span>Статус карточки</span>' + selOpts({ pending: 'На проверке', approved: 'Одобрен', rejected: 'Отклонён' }, d.mod_status, 'mod_status') + '</label>' +
+      '<label class="fld"><span>Комментарий водителю</span><input class="inp" data-f="mod_reason" maxlength="400" value="' + esc(d.mod_reason || '') + '"></label>' +
+      '</div>' +
+      '<label class="fld"><span>Причина блокировки</span><input class="inp" data-f="blocked_reason" maxlength="200" value="' + esc(d.blocked_reason || '') + '" placeholder="Например: жалобы клиентов"></label>' +
+      '<button type="button" class="btn ' + (d.blocked ? 'btn-ok' : 'btn-no') + '" data-block="' + (d.blocked ? '0' : '1') + '">' + (d.blocked ? 'Снять блокировку' : 'Заблокировать водителя') + '</button>' +
+      '</details>';
     return '<article class="admin-card" data-driver="' + esc(d.id) + '">' +
-      badge(d.pending_review ? 'pending' : d.mod_status) +
-      (d.pending_review ? '<span class="badge pending">Есть правки</span>' : '') +
+      badge(d.pending_review || d.pending ? 'pending' : d.mod_status) +
+      (d.pending_review || d.pending ? '<span class="badge pending">Есть правки</span>' : '') +
+      (d.blocked ? '<span class="badge rejected">Заблокирован</span>' : '') +
+      (d.change_id ? '<span class="badge pending">Заявка на изменение</span>' : '') +
       '<h2>' + esc(d.plate || 'Без номера') + '</h2>' +
-      photoOf(d) + livePending(d) + reason +
+      photoOf(d) + livePending(d) + info + reason + fix +
       (withForm ? driverForm(d) : '') +
-      paidBlock(d) +
+      paidBlock(d) + more +
       '<label class="fld"><span>Причина, если отклоняете или просите исправить</span>' +
       '<input class="inp" data-f="reason" maxlength="400" placeholder="Например: госномер не виден"></label>' +
       '<div class="admin-actions">' +
       '<button type="button" class="btn btn-ok" data-decide="ok">Одобрить</button>' +
       '<button type="button" class="btn btn-warn" data-decide="fix">Исправить</button>' +
       '<button type="button" class="btn btn-no" data-decide="no">Отклонить</button>' +
+      '<button type="button" class="btn btn-card" data-driver-save>Сохранить правки</button>' +
       '</div></article>';
   }
 
   function requestCardHtml(r, drivers) {
     var st = r.status === 'taken' || r.status === 'delivered' ? 'В работе' : (r.status === 'done' ? 'Выполнена' : (r.status === 'cancelled' ? 'Отменена' : (r.status === 'expired' ? (r.done_note === 'auto: not delivered 12h' || r.cancel_reason === 'auto: not delivered 12h' ? 'Закрыта (не доставлена)' : 'Истекла') : 'Открыта')));
     var drv = r.driver ? (fmtPhone(r.driver.phone) + ' · ' + (r.driver.plate || '')) : 'ещё без водителя';
-    var same = (drivers || []).filter(function (d) {
-      return d.mod_status === 'approved' && d.photo_path && d.city === r.city && d.tonnage_kg >= r.tonnage_kg;
-    });
-    var assign = '';
-    if (r.status === 'open') {
-      assign = '<div class="assign-row">' +
-        '<select data-assign-driver>' +
-        '<option value="">Водитель…</option>' +
-        same.map(function (d) {
-          return '<option value="' + esc(d.id) + '">' + esc((d.plate || '') + ' · ' + fmtPhone(d.phone) + ' · ' + (TONS[d.tonnage_kg] || '')) + '</option>';
-        }).join('') +
-        '</select>' +
-        '<button type="button" class="btn btn-grad" data-assign>Отправить в работу</button>' +
-        '</div>';
-      if (!same.length) assign += '<p class="admin-meta">В этом городе нет одобренных машин нужного тоннажа.</p>';
-    }
+    var okDrivers = (drivers || []).filter(function (d) { return d.mod_status === 'approved' && d.photo_path; });
+    var same = okDrivers.filter(function (d) { return d.city === r.city && d.tonnage_kg >= r.tonnage_kg; });
+    var assign = '<div class="assign-row">' +
+      '<select data-assign-driver><option value="">' + (r.status === 'open' ? 'Водитель…' : 'Переназначить на…') + '</option>' +
+      (r.status === 'open' ? same : okDrivers).map(function (d) {
+        return '<option value="' + esc(d.id) + '">' + esc((d.plate || '') + ' · ' + fmtPhone(d.phone) + ' · ' + (TONS[d.tonnage_kg] || '') + ' · ' + (d.city || '')) + '</option>';
+      }).join('') + '</select>' +
+      '<button type="button" class="btn btn-grad" data-assign>' + (r.status === 'open' ? 'Отправить в работу' : 'Переназначить') + '</button></div>';
+    if (r.status === 'open' && !same.length) assign += '<p class="admin-meta">В этом городе нет одобренных машин нужного тоннажа.</p>';
+    var resp = (r.responses || []).length ? '<details class="admin-more"><summary>Отклики водителей (' + r.responses.length + ')</summary>' +
+      r.responses.map(function (x) {
+        return '<div class="resp-row" data-response="' + esc(x.id) + '"><span>' + esc((x.plate || '') + ' · ' + fmtPhone(x.phone)) + '</span>' +
+          '<input class="inp" data-rf="price_tenge" inputmode="numeric" value="' + esc(x.price_tenge == null ? '' : x.price_tenge) + '">' +
+          selOpts(ST_RESP, x.status, 'status').replace('data-f=', 'data-rf=') +
+          '<button type="button" class="btn btn-card" data-resp-save>Сохранить</button></div>';
+      }).join('') + '</details>' : '';
+    var edit = '<details class="admin-more"><summary>Править заявку</summary><div class="fld-row">' +
+      '<label class="fld"><span>Телефон клиента</span><input class="inp" data-rq="phone" value="' + esc(fmtPhone(r.phone)) + '"></label>' +
+      '<label class="fld"><span>Город</span><input class="inp" data-rq="city" value="' + esc(r.city || '') + '"></label>' +
+      '<label class="fld"><span>Тоннаж</span>' + tonSelect(r.tonnage_kg, 'tonnage_kg').replace('data-f=', 'data-rq=') + '</label>' +
+      '<label class="fld"><span>Груз</span><input class="inp" data-rq="cargo" value="' + esc(r.cargo || '') + '"></label>' +
+      '<label class="fld"><span>Цена клиента, ₸</span><input class="inp" data-rq="price_tenge" inputmode="numeric" value="' + esc(r.price_tenge == null ? '' : r.price_tenge) + '"></label>' +
+      '<label class="fld"><span>Согласованная цена, ₸</span><input class="inp" data-rq="agreed_price" inputmode="numeric" value="' + esc(r.agreed_price == null ? '' : r.agreed_price) + '"></label>' +
+      '<label class="fld"><span>Откуда</span><input class="inp" data-rq="from_addr" value="' + esc(r.from_addr || '') + '"></label>' +
+      '<label class="fld"><span>Куда</span><input class="inp" data-rq="to_addr" value="' + esc(r.to_addr || '') + '"></label>' +
+      '<label class="fld"><span>Расстояние, км</span><input class="inp" data-rq="route_km" inputmode="decimal" value="' + esc(r.route_km == null ? '' : r.route_km) + '"></label>' +
+      '<label class="fld"><span>Ориентир калькулятора, ₸</span><input class="inp" data-rq="calc_price" inputmode="numeric" value="' + esc(r.calc_price == null ? '' : r.calc_price) + '"></label>' +
+      '<label class="fld"><span>Статус</span>' + selOpts(ST_REQ, r.status, 'status').replace('data-f=', 'data-rq=') + '</label>' +
+      '<label class="fld"><span>Причина отмены</span><input class="inp" data-rq="cancel_reason" value="' + esc(r.cancel_reason || '') + '"></label>' +
+      '</div><button type="button" class="btn btn-card" data-req-save>Сохранить правки заявки</button></details>';
+    var quick = '<div class="admin-actions">' +
+      (r.status !== 'cancelled' ? '<button type="button" class="btn btn-no" data-req-act="cancel">Отменить</button>' : '') +
+      (r.status !== 'done' ? '<button type="button" class="btn btn-ok" data-req-act="close">Закрыть: выполнена</button>' : '') +
+      (r.status !== 'open' ? '<button type="button" class="btn btn-card" data-req-act="reopen">Открыть снова</button>' : '') +
+      '</div>';
     return '<article class="admin-card" data-request="' + esc(r.id) + '">' +
       '<h2>' + esc(st) + ' · ' + esc(r.city || '') + '</h2>' +
       '<p class="admin-meta">' + esc((r.cargo || 'груз не указан') + ' · ' + (TONS[r.tonnage_kg] || '') + ' · ' + priceFmt(r.agreed_price != null ? r.agreed_price : r.price_tenge)) + '</p>' +
-      '<p class="admin-meta">Клиент: ' + esc(fmtPhone(r.phone)) + '</p>' +
-      '<p class="admin-meta">Водитель: ' + esc(drv) + '</p>' +
-      assign + '</article>';
+      '<p class="admin-meta">Клиент: ' + esc(fmtPhone(r.phone)) + ' · создана ' + esc(fmtDt(r.created_at)) + (r.calc_price ? ' · калькулятор ≈ ' + esc(priceFmt(r.calc_price)) : '') + '</p>' +
+      '<p class="admin-meta">Водитель: ' + esc(drv) + (r.cancel_reason ? ' · причина отмены: ' + esc(r.cancel_reason) : '') + '</p>' +
+      assign + quick + resp + edit + '</article>';
+  }
+
+  function changeCardHtml(c) {
+    var d = c.driver || {};
+    var rows = Object.keys(c.fields || {}).map(function (k) {
+      if (k === 'photo_path') return '<tr><td>Фото</td><td>' + (d.photo_path ? '<img class="admin-thumb" src="' + esc(photoUrl(d.photo_path)) + '" alt="">' : '—') + '</td><td><img class="admin-thumb" src="' + esc(photoUrl(c.fields[k])) + '" alt="новое"></td></tr>';
+      var was = k === 'phone' ? fmtPhone(d.phone) : (k === 'tonnage_kg' ? (TONS[d.tonnage_kg] || '') : (d[k] || '—'));
+      var nw = k === 'phone' ? fmtPhone(c.fields[k]) : (k === 'tonnage_kg' ? (TONS[c.fields[k]] || c.fields[k]) : c.fields[k]);
+      return '<tr><td>' + esc(FIELD_RU[k] || k) + '</td><td>' + esc(was) + '</td><td><b>' + esc(nw) + '</b></td></tr>';
+    }).join('');
+    var f = c.fields || {};
+    var form = c.status === 'pending' ? '<details class="admin-more"><summary>Поправить перед одобрением</summary><div class="fld-row">' +
+      ['name', 'car', 'plate', 'city'].filter(function (k) { return k in f; }).map(function (k) {
+        return '<label class="fld"><span>' + esc(FIELD_RU[k]) + '</span><input class="inp" data-ed="' + k + '" value="' + esc(f[k]) + '"></label>';
+      }).join('') +
+      ('phone' in f ? '<label class="fld"><span>Телефон</span><input class="inp" data-ed="phone" value="' + esc(fmtPhone(f.phone)) + '"></label>' : '') +
+      '</div></details>' +
+      '<label class="fld"><span>Комментарий водителю</span><input class="inp" data-cm="comment" maxlength="400" placeholder="Необязательно"></label>' +
+      '<div class="admin-actions"><button type="button" class="btn btn-ok" data-change-decide="ok">Одобрить</button>' +
+      '<button type="button" class="btn btn-no" data-change-decide="no">Отклонить</button></div>' : '<p class="admin-meta">' + esc(c.status === 'approved' ? 'Одобрено' : (c.status === 'rejected' ? 'Отклонено' : 'Заменено новой заявкой')) +
+      ' ' + esc(fmtDt(c.decided_at)) + (c.admin_comment ? ' · ' + esc(c.admin_comment) : '') + '</p>';
+    return '<article class="admin-card" data-change="' + esc(c.id) + '"><h2>' + esc(d.plate || 'Без номера') + ' · ' + esc(fmtPhone(d.phone)) + '</h2>' +
+      '<p class="admin-meta">' + esc(d.city || '') + ' · подана ' + esc(fmtDt(c.created_at)) + '</p>' +
+      '<table class="admin-diff"><thead><tr><th></th><th>Сейчас</th><th>Хочет</th></tr></thead><tbody>' + rows + '</tbody></table>' + form + '</article>';
+  }
+
+  function supportCardHtml(t) {
+    var who = t.driver ? ('🚚 ' + [t.driver.name, fmtPhone(t.driver.phone), t.driver.plate, t.driver.city].filter(Boolean).join(' · '))
+      : ('👤 Клиент' + (t.client_phone ? ' ' + fmtPhone(t.client_phone) : '') + (t.client_city ? ' · ' + t.client_city : ''));
+    var open = state.openThread === t.id;
+    var msgs = '';
+    if (open) {
+      var list = state.threadMsgs[t.id] || [];
+      msgs = '<div class="adm-thread">' + (list.length ? list.map(function (m) {
+        return '<div class="adm-msg ' + (m.dir === 'in' ? 'in' : 'out') + '">' + esc(m.body) + '<small>' + (m.dir === 'in' ? 'Пользователь' : 'Вы (' + esc(m.via) + ')') + ' · ' + esc(fmtDt(m.at)) + (m.request_id ? ' · заявка ' + esc(String(m.request_id).slice(0, 8)) : '') + '</small></div>';
+      }).join('') : '<p class="admin-meta">Загружаем…</p>') + '</div>' +
+        '<label class="fld"><span>Ответ</span><textarea class="inp suptext" data-sup-text rows="3" maxlength="2000" placeholder="Напишите ответ — он придёт в приложение и в Telegram"></textarea></label>' +
+        '<button type="button" class="btn btn-grad" data-sup-send>Отправить ответ</button>';
+    }
+    return '<article class="admin-card" data-thread="' + esc(t.id) + '">' +
+      (t.unread ? '<span class="badge pending">Новых: ' + t.unread + '</span>' : '') +
+      '<h2>' + esc(who) + '</h2>' +
+      '<p class="admin-meta">' + esc(fmtDt(t.last_at)) + ' · ' + esc(t.last_text || '') + '</p>' +
+      '<button type="button" class="btn btn-card" data-sup-open>' + (open ? 'Свернуть' : 'Открыть переписку') + '</button>' + msgs + '</article>';
+  }
+
+  function consentsHtml() {
+    var c = state.consents;
+    if (!c) return '<p class="admin-empty">Загружаем…</p>';
+    var byv = Object.keys((c.summary && c.summary.by_version) || {}).map(function (v) { return esc(v) + ': ' + c.summary.by_version[v]; }).join(' · ');
+    return '<article class="admin-card"><h2>Согласия на обработку данных</h2><p class="admin-meta" id="consent-summary">Всего: ' + ((c.summary && c.summary.total) || 0) + (byv ? ' · ' + byv : '') + '</p>' +
+      '<p class="admin-meta">Только просмотр: правятся согласия не должны. Последние записи:</p>' +
+      '<table class="admin-diff"><thead><tr><th>Устройство</th><th>Версия</th><th>Когда</th><th>Откуда</th></tr></thead><tbody>' +
+      (c.rows || []).map(function (r) { return '<tr><td>' + esc(r.who) + '…</td><td>' + esc(r.version) + '</td><td>' + esc(fmtDt(r.at)) + '</td><td>' + esc(r.source || '') + '</td></tr>'; }).join('') +
+      '</tbody></table></article>';
+  }
+  function logHtml() {
+    if (!state.log.length) return '<p class="admin-empty">Пока пусто.</p>';
+    return state.log.map(function (l) {
+      return '<article class="admin-card"><h2>' + esc(l.action) + '</h2><p class="admin-meta">' + esc(fmtDt(l.at)) + ' · ' + esc(l.target_type || '') + ' ' + esc(String(l.target_id || '').slice(0, 8)) + (l.note ? ' · ' + esc(l.note) : '') + '</p>' +
+        (l.after ? '<pre class="admin-pre">' + esc(JSON.stringify(l.after)) + '</pre>' : '') + '</article>';
+    }).join('');
   }
 
   function loginHtml() {
@@ -169,7 +310,7 @@
         '<a class="btn btn-grad btn-xl" href="' + esc(state.login.url) + '" target="_blank" rel="noopener">Открыть Telegram</a>'
       : '<p class="lead">Вход только для владельца сайта, через бота @' + esc(state.bot) + '.</p>' +
         '<button type="button" class="btn btn-grad btn-xl" id="tglogin">Войти через Telegram</button>';
-    var bind = state.linked
+    var bindBox = state.linked
       ? '<p class="fine">Telegram админа уже подключён. Можно войти ссылкой выше или командой /admin в боте.</p>'
       : '<p class="lead">Сначала подключите Telegram админа — заявки на проверку будут приходить в этот чат.</p>' +
         '<button type="button" class="btn btn-card btn-xl" id="tglink">Подключить Telegram</button>' +
@@ -177,75 +318,207 @@
     return '<div class="login-box"><h1>Админка <span>ВЕЗУ — груз</span></h1>' +
       (state.notice ? '<p class="notice">' + esc(state.notice) + '</p>' : '') +
       (state.err ? '<p class="err">' + esc(state.err) + '</p>' : '') +
-      bind + linkBox +
+      bindBox + linkBox +
       '<p class="fine">Сессия держится 30 дней. Команда /admin в @' + esc(state.bot) + ' тоже выдаёт ссылку для входа.</p></div>';
   }
 
+  function counts() {
+    var pend = state.drivers.filter(function (d) { return d.mod_status === 'pending' || d.pending; }).length;
+    var sup = state.support.reduce(function (a, t) { return a + (t.unread || 0); }, 0);
+    return { pending: pend, changes: state.changes.length, support: sup };
+  }
+  var LIMITS = { requests: 30, drivers: 30, support: 30 };
+  function lim(k) { return LIMITS[k]; }
+  function moreBtn(k, total) {
+    return total > LIMITS[k] ? '<button type="button" class="btn btn-card" data-more="' + k + '">Показать ещё (' + (total - LIMITS[k]) + ')</button>' : '';
+  }
   function appHtml() {
+    var c = counts();
     var tabs = '<div class="admin-tabs">' +
-      [['pending', 'На проверке'], ['drivers', 'Водители'], ['requests', 'Заявки']].map(function (t) {
-        return '<button type="button" class="btn ' + (state.tab === t[0] ? 'btn-grad' : 'btn-card') + '" data-tab="' + t[0] + '" id="tab-' + t[0] + '">' + t[1] + '</button>';
+      [['pending', 'На проверке', c.pending], ['changes', 'Изменения', c.changes], ['drivers', 'Водители', 0], ['requests', 'Заявки', 0],
+        ['support', 'Поддержка', c.support], ['consents', 'Согласия', 0], ['log', 'Журнал', 0]].map(function (t) {
+        return '<button type="button" class="btn ' + (state.tab === t[0] ? 'btn-grad' : 'btn-card') + '" data-tab="' + t[0] + '" id="tab-' + t[0] + '">' + t[1] + (t[2] ? ' <span class="tabn">' + t[2] + '</span>' : '') + '</button>';
       }).join('') + '</div>';
     var body = '';
+    var pendingDrivers = state.drivers.filter(function (d) { return d.mod_status === 'pending' || d.mod_status === 'rejected' || d.pending; });
     if (state.tab === 'pending') {
-      body = state.pending.length ? state.pending.map(function (d) { return driverCardHtml(d, true); }).join('') : '<p class="admin-empty" id="pending-empty">Нет карточек на проверке.</p>';
+      body = pendingDrivers.length ? pendingDrivers.map(function (d) { return driverCardHtml(d, true); }).join('') : '<p class="admin-empty" id="pending-empty">Нет карточек на проверке.</p>';
+    } else if (state.tab === 'changes') {
+      body = state.changes.length ? state.changes.map(changeCardHtml).join('') : '<p class="admin-empty" id="changes-empty">Нет заявок на изменение профиля.</p>';
     } else if (state.tab === 'drivers') {
-      body = state.drivers.length ? state.drivers.map(function (d) { return driverCardHtml(d, true); }).join('') : '<p class="admin-empty">Пока нет водителей.</p>';
+      body = state.drivers.length ? state.drivers.slice(0, lim('drivers')).map(function (d) { return driverCardHtml(d, true); }).join('') + moreBtn('drivers', state.drivers.length) : '<p class="admin-empty">Пока нет водителей.</p>';
+    } else if (state.tab === 'requests') {
+      body = state.requests.length ? state.requests.slice(0, lim('requests')).map(function (r) { return requestCardHtml(r, state.drivers); }).join('') + moreBtn('requests', state.requests.length) : '<p class="admin-empty">Заявок нет.</p>';
+    } else if (state.tab === 'support') {
+      body = state.support.length ? state.support.slice(0, lim('support')).map(supportCardHtml).join('') + moreBtn('support', state.support.length) : '<p class="admin-empty" id="support-empty">Сообщений в поддержку пока нет.</p>';
+    } else if (state.tab === 'consents') {
+      body = consentsHtml();
     } else {
-      body = state.requests.length ? state.requests.map(function (r) { return requestCardHtml(r, state.drivers); }).join('') : '<p class="admin-empty">Заявок за последние 7 дней нет.</p>';
+      body = logHtml();
     }
     return '<h1>Админка <span>ВЕЗУ — груз</span></h1>' +
       (state.notice ? '<p class="notice admin-status" id="admin-notice">' + esc(state.notice) + '</p>' : '') +
-      (state.err ? '<p class="err">' + esc(state.err) + '</p>' : '') +
+      (state.err ? '<p class="err" id="admin-err">' + esc(state.err) + '</p>' : '') +
       tabs + body +
       '<button type="button" class="btn btn-glass" id="logout">Выйти</button>';
   }
 
   function render() {
     var app = $('app');
+    var keep = {};
+    document.querySelectorAll('details.admin-more[open]').forEach(function (d) {
+      var c = d.closest('[data-driver],[data-request],[data-change]');
+      if (c) keep[(c.getAttribute('data-driver') || c.getAttribute('data-request') || c.getAttribute('data-change')) + '|' + (d.querySelector('summary') || {}).textContent] = 1;
+    });
     app.innerHTML = state.session ? appHtml() : loginHtml();
+    document.querySelectorAll('details.admin-more').forEach(function (d) {
+      var c = d.closest('[data-driver],[data-request],[data-change]');
+      if (c && keep[(c.getAttribute('data-driver') || c.getAttribute('data-request') || c.getAttribute('data-change')) + '|' + (d.querySelector('summary') || {}).textContent]) d.open = true;
+    });
     bind();
   }
+
+  function fail(e) { if (/Сессия истекла|no_session/.test(e.message)) { failSess(e); return; } state.err = e.message; state.notice = ''; render(); }
+  function done(msg) { state.notice = msg; state.err = ''; loadAll(); }
+  function num(v) { v = String(v == null ? '' : v).replace(/\s/g, '').replace(',', '.'); return v === '' ? null : Number(v); }
 
   function bind() {
     var login = $('tglogin'); if (login) login.addEventListener('click', startLogin);
     var link = $('tglink'); if (link) link.addEventListener('click', connectTelegram);
     var out = $('logout'); if (out) out.addEventListener('click', logout);
     document.querySelectorAll('[data-tab]').forEach(function (b) {
-      b.addEventListener('click', function () { state.tab = b.getAttribute('data-tab'); state.err = ''; loadTab(); });
+      b.addEventListener('click', function () { state.tab = b.getAttribute('data-tab'); state.err = ''; state.notice = ''; loadTab(); });
+    });
+    document.querySelectorAll('[data-more]').forEach(function (b) {
+      b.addEventListener('click', function () { LIMITS[b.getAttribute('data-more')] += 30; render(); });
     });
     document.querySelectorAll('[data-decide]').forEach(function (b) {
       b.addEventListener('click', function () {
-        var card = b.closest('[data-driver]');
-        if (!card) return;
+        var card = b.closest('[data-driver]'); if (!card) return;
         decide(card.getAttribute('data-driver'), b.getAttribute('data-decide'), card);
+      });
+    });
+    document.querySelectorAll('[data-driver-save]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var card = b.closest('[data-driver]'); if (!card) return;
+        var id = card.getAttribute('data-driver');
+        var d = state.drivers.filter(function (x) { return x.id === id; })[0]; if (!d) return;
+        var f = driverEdits(card, d);
+        if (!Object.keys(f).length) { state.err = 'Ничего не изменено'; render(); return; }
+        rpc('vg_admin_driver_update', { p_session: session(), p_driver: id, p_fields: f }).then(function () { done('Сохранено'); }).catch(fail);
+      });
+    });
+    document.querySelectorAll('[data-block]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var card = b.closest('[data-driver]'); if (!card) return;
+        var on = b.getAttribute('data-block') === '1';
+        var why = (card.querySelector('[data-f="blocked_reason"]') || {}).value || '';
+        var f = { blocked: on }; if (on) f.blocked_reason = why || 'Заблокирован администратором';
+        rpc('vg_admin_driver_update', { p_session: session(), p_driver: card.getAttribute('data-driver'), p_fields: f }).then(function () { done(on ? 'Водитель заблокирован' : 'Блокировка снята'); }).catch(fail);
       });
     });
     document.querySelectorAll('[data-assign]').forEach(function (b) {
       b.addEventListener('click', function () {
-        var card = b.closest('[data-request]');
-        if (!card) return;
+        var card = b.closest('[data-request]'); if (!card) return;
         var sel = card.querySelector('[data-assign-driver]');
-        assign(card.getAttribute('data-request'), sel && sel.value);
+        assign(card.getAttribute('data-request'), sel && sel.value, b.textContent.indexOf('Переназначить') >= 0);
+      });
+    });
+    document.querySelectorAll('[data-req-act]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var card = b.closest('[data-request]'); if (!card) return;
+        var act = b.getAttribute('data-req-act'), arg = {};
+        if (act === 'cancel') {
+          var why = window.prompt('Причина отмены (увидят участники):', 'Отменено администратором');
+          if (why === null) return;
+          arg.reason = why;
+        }
+        rpc('vg_admin_request_action', { p_session: session(), p_request: card.getAttribute('data-request'), p_action: act, p_arg: arg })
+          .then(function () { done(act === 'cancel' ? 'Заявка отменена' : (act === 'close' ? 'Заявка закрыта как выполненная' : 'Заявка открыта снова')); }).catch(fail);
+      });
+    });
+    document.querySelectorAll('[data-req-save]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var card = b.closest('[data-request]'); if (!card) return;
+        var id = card.getAttribute('data-request');
+        var r = state.requests.filter(function (x) { return x.id === id; })[0]; if (!r) return;
+        var f = {};
+        card.querySelectorAll('[data-rq]').forEach(function (el) {
+          var k = el.getAttribute('data-rq'), v = el.value, cur = r[k];
+          if (['price_tenge', 'agreed_price', 'route_km', 'calc_price', 'tonnage_kg'].indexOf(k) >= 0) {
+            var n = num(v); if ((n == null ? null : n) !== (cur == null ? null : Number(cur))) f[k] = n;
+          } else if (k === 'phone') {
+            if (phoneDigits(v) !== phoneDigits(cur)) f[k] = v;
+          } else {
+            var t = String(v).trim(); if (t !== String(cur == null ? '' : cur)) f[k] = t === '' ? null : t;
+          }
+        });
+        if (!Object.keys(f).length) { state.err = 'Ничего не изменено'; render(); return; }
+        rpc('vg_admin_request_update', { p_session: session(), p_request: id, p_fields: f }).then(function () { done('Заявка сохранена'); }).catch(fail);
+      });
+    });
+    document.querySelectorAll('[data-resp-save]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var row = b.closest('[data-response]'); if (!row) return;
+        var f = {}, pr = num(row.querySelector('[data-rf="price_tenge"]').value);
+        if (pr != null) f.price_tenge = pr;
+        f.status = row.querySelector('[data-rf="status"]').value;
+        rpc('vg_admin_response_update', { p_session: session(), p_response: row.getAttribute('data-response'), p_fields: f }).then(function () { done('Отклик сохранён'); }).catch(fail);
+      });
+    });
+    document.querySelectorAll('[data-change-decide]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var card = b.closest('[data-change]'); if (!card) return;
+        var kind = b.getAttribute('data-change-decide'), edit = {};
+        card.querySelectorAll('[data-ed]').forEach(function (el) { edit[el.getAttribute('data-ed')] = el.value; });
+        var com = (card.querySelector('[data-cm="comment"]') || {}).value || '';
+        rpc('vg_admin_profile_change_decide', { p_session: session(), p_id: card.getAttribute('data-change'), p_decide: kind, p_comment: com || null, p_edit: kind === 'ok' && Object.keys(edit).length ? edit : null })
+          .then(function () { done(kind === 'ok' ? 'Изменения применены, водитель уведомлён' : 'Изменения отклонены, водитель уведомлён'); }).catch(fail);
+      });
+    });
+    document.querySelectorAll('[data-sup-open]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var card = b.closest('[data-thread]'); if (!card) return;
+        var id = card.getAttribute('data-thread');
+        if (state.openThread === id) { state.openThread = ''; render(); return; }
+        state.openThread = id; render(); loadThread(id);
+      });
+    });
+    document.querySelectorAll('[data-sup-send]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var card = b.closest('[data-thread]'); if (!card) return;
+        var id = card.getAttribute('data-thread'), ta = card.querySelector('[data-sup-text]');
+        var text = (ta.value || '').trim(); if (!text) { state.err = 'Введите текст ответа'; render(); return; }
+        b.disabled = true;
+        rpc('vg_admin_support_reply', { p_session: session(), p_thread: id, p_body: text }).then(function (r) {
+          state.threadMsgs[id] = (r && r.messages) || []; state.notice = 'Ответ отправлен'; state.err = '';
+          return rpc('vg_admin_support_list', { p_session: session() }).then(function (l) { state.support = l || []; render(); });
+        }).catch(fail);
       });
     });
     document.querySelectorAll('[data-paid-add]').forEach(function (b) {
       b.addEventListener('click', function () {
-        var card = b.closest('[data-driver]');
-        if (!card) return;
+        var card = b.closest('[data-driver]'); if (!card) return;
         setPaidUntil(card.getAttribute('data-driver'), { p_add: b.getAttribute('data-paid-add') });
       });
     });
     document.querySelectorAll('[data-paid-set]').forEach(function (b) {
       b.addEventListener('click', function () {
-        var card = b.closest('[data-driver]');
-        if (!card) return;
+        var card = b.closest('[data-driver]'); if (!card) return;
         var inp = card.querySelector('[data-f="paid_until"]');
         var ymd = inp && inp.value;
         if (!ymd) { state.err = 'Укажите дату оплаты'; render(); return; }
         setPaidUntil(card.getAttribute('data-driver'), { p_paid_until: ymd + 'T00:00:00+05:00' });
       });
     });
+  }
+
+  function loadThread(id) {
+    rpc('vg_admin_support_thread', { p_session: session(), p_thread: id }).then(function (r) {
+      state.threadMsgs[id] = (r && r.messages) || [];
+      state.support.forEach(function (t) { if (t.id === id) t.unread = 0; });
+      render();
+    }).catch(fail);
   }
 
   function startLogin() {
@@ -310,19 +583,15 @@
       p_session: session(), p_driver: id, p_decide: kind,
       p_reason: reason || null, p_patch: kind === 'ok' ? patch : null
     }).then(function () {
-      state.notice = kind === 'ok' ? 'Карточка одобрена' : (kind === 'fix' ? 'Отправлено на исправление' : 'Отклонено');
-      loadAll();
-    }).catch(function (e) { state.err = e.message; render(); });
+      done(kind === 'ok' ? 'Карточка одобрена' : (kind === 'fix' ? 'Запрос на исправление отправлен водителю' : 'Отклонено'));
+    }).catch(fail);
   }
-  function assign(reqId, driverId) {
+  function assign(reqId, driverId, re) {
     if (!driverId) { state.err = 'Выберите водителя'; render(); return; }
-    var priceEl = null;
-    rpc('vg_admin_assign', { p_session: session(), p_request: reqId, p_driver: driverId, p_price: null }).then(function () {
-      state.notice = 'Заявка отправлена в работу';
-      loadAll();
-    }).catch(function (e) { state.err = e.message; render(); });
+    var p = re ? rpc('vg_admin_request_action', { p_session: session(), p_request: reqId, p_action: 'reassign', p_arg: { driver: driverId } })
+      : rpc('vg_admin_assign', { p_session: session(), p_request: reqId, p_driver: driverId, p_price: null });
+    p.then(function () { done(re ? 'Заявка переназначена' : 'Заявка отправлена в работу'); }).catch(fail);
   }
-
   function setPaidUntil(id, args) {
     state.err = '';
     var body = { p_session: session(), p_driver: id };
@@ -330,32 +599,34 @@
     if (args && args.p_paid_until) body.p_paid_until = args.p_paid_until;
     rpc('vg_admin_set_paid_until', body).then(function (d) {
       var when = d && d.paid_until ? fmtPaidDate(d.paid_until) : '';
-      state.notice = when ? ('Оплачено до ' + when) : 'Дата оплаты обновлена';
-      loadAll();
-    }).catch(function (e) { state.err = e.message; render(); });
+      done(when ? ('Оплачено до ' + when) : 'Дата оплаты обновлена');
+    }).catch(fail);
   }
   function loadTab() {
-    if (state.tab === 'pending') {
-      rpc('vg_admin_pending', { p_session: session() }).then(function (rows) { state.pending = rows || []; render(); }).catch(failSess);
-    } else if (state.tab === 'drivers') {
-      rpc('vg_admin_drivers', { p_session: session() }).then(function (rows) { state.drivers = rows || []; render(); }).catch(failSess);
-    } else {
-      Promise.all([
-        rpc('vg_admin_requests', { p_session: session() }),
-        rpc('vg_admin_drivers', { p_session: session() })
-      ]).then(function (arr) { state.requests = arr[0] || []; state.drivers = arr[1] || []; render(); }).catch(failSess);
+    if (state.tab === 'consents') {
+      rpc('vg_admin_consents', { p_session: session(), p_limit: 100 }).then(function (c) { state.consents = c; render(); }).catch(failSess);
+      render(); return;
     }
+    if (state.tab === 'log') {
+      rpc('vg_admin_log_list', { p_session: session(), p_limit: 100 }).then(function (l) { state.log = l || []; render(); }).catch(failSess);
+      render(); return;
+    }
+    loadAll();
   }
   function loadAll() {
     Promise.all([
-      rpc('vg_admin_pending', { p_session: session() }),
-      rpc('vg_admin_drivers', { p_session: session() }),
-      rpc('vg_admin_requests', { p_session: session() })
+      rpc('vg_admin_drivers_full', { p_session: session() }),
+      rpc('vg_admin_requests_full', { p_session: session(), p_days: 14 }),
+      rpc('vg_admin_profile_changes', { p_session: session(), p_status: 'pending' }),
+      rpc('vg_admin_support_list', { p_session: session() })
     ]).then(function (arr) {
-      state.pending = arr[0] || [];
-      state.drivers = arr[1] || [];
-      state.requests = arr[2] || [];
+      state.drivers = arr[0] || [];
+      state.requests = arr[1] || [];
+      state.changes = arr[2] || [];
+      state.support = arr[3] || [];
       render();
+      if (state.tab === 'support' && state.openThread) loadThread(state.openThread);
+      if (state.tab === 'consents' || state.tab === 'log') loadTab();
     }).catch(failSess);
   }
   function failSess(e) {
@@ -366,13 +637,16 @@
   function boot() {
     var q = new URLSearchParams(location.search);
     var login = q.get('login');
+    var tabQ = q.get('tab');
+    if (tabQ && ['pending', 'changes', 'drivers', 'requests', 'support', 'consents', 'log'].indexOf(tabQ) >= 0) state.tab = tabQ;
+    if (/^[0-9a-f-]{36}$/.test(q.get('thread') || '')) state.openThread = q.get('thread');
     state.session = ls('vg-admin-session');
     rpc('vg_admin_tg_status', {}).then(function (st) {
       state.linked = !!(st && st.linked);
       state.bot = (st && st.bot) || 'vezu_orders_bot';
       if (login && /^[a-f0-9]{32}$/.test(login)) { redeem(login); return; }
       if (state.session) {
-        return rpc('vg_admin_session_ok', { p_session: state.session }).then(function () { loadAll(); }).catch(function () {
+        return rpc('vg_admin_session_ok', { p_session: state.session }).then(function () { loadAll(); setInterval(function () { if (state.session && !document.hidden && state.tab === 'support') loadAll(); }, 30000); }).catch(function () {
           state.session = null; ls('vg-admin-session', null); render();
         });
       }

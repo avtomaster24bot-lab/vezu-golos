@@ -24,3 +24,23 @@ body.admin{min-height:100vh}
 .paid-row{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:8px}
 .paid-row .fld{flex:1;min-width:160px;margin:0}
 .paid-row .btn{margin:0;min-height:52px;flex:0 0 auto}
+
+/* поддержка, изменения профиля, правка заявок */
+.admin-tabs .tabn{display:inline-block;min-width:20px;height:20px;line-height:20px;border-radius:10px;background:var(--acc2);color:#0b0b1f;font-size:12px;font-weight:800;padding:0 6px;margin-left:4px}
+.admin-more{margin:10px 0 0;border-top:1px solid var(--line);padding-top:8px}
+.admin-more summary{cursor:pointer;font-weight:700;padding:8px 0;font-size:16px}
+.admin-diff{width:100%;border-collapse:collapse;margin:0 0 12px;font-size:15px}
+.admin-diff th,.admin-diff td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.admin-thumb{width:96px;height:72px;object-fit:cover;border-radius:10px}
+.fixwait{border-color:var(--acc2);background:#2a1f1f;text-align:left;font-size:15px}
+.resp-row{display:grid;grid-template-columns:1fr 110px 130px auto;gap:8px;align-items:center;margin:6px 0;font-size:14px}
+.resp-row .inp,.resp-row select{padding:10px;font-size:15px}
+.resp-row .btn{min-height:44px;margin:0;font-size:14px}
+@media (max-width:640px){.resp-row{grid-template-columns:1fr 1fr}}
+.adm-thread{display:flex;flex-direction:column;gap:8px;margin:12px 0}
+.adm-msg{max-width:88%;padding:10px 12px;border-radius:14px;white-space:pre-wrap;word-break:break-word;font-size:16px}
+.adm-msg small{display:block;opacity:.65;font-size:12px;margin-top:4px}
+.adm-msg.in{align-self:flex-start;background:#2b2570}
+.adm-msg.out{align-self:flex-end;background:#14331f;border:1px solid #2f7a4a}
+.suptext{color:var(--txt);font-family:inherit;width:100%;border:1px solid var(--line);background:var(--card);border-radius:14px;padding:12px;font-size:17px}
+.admin-pre{white-space:pre-wrap;word-break:break-all;font-size:12px;opacity:.7;margin:6px 0 0}

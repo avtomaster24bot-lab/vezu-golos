@@ -246,7 +246,7 @@
     });
   }
 
-  var APP_VER = 'v36';
+  var APP_VER = 'v37';
   (function () {
     var el = document.getElementById('vgver'); if (!el) return;
     el.textContent = 'версия ' + APP_VER;
@@ -1589,6 +1589,29 @@
     } else if (state.screen === 'd-profile' && state.me) {
       var rate = (state.me.rating_n ? starsHtml(state.me.rating_avg, state.me.rating_n) : 'Пока нет оценок');
       var prev = state.photoUrl || (state.me.photo_path ? photoUrl(state.me.photo_path) : '');
+      if (state.me.mod_status === 'approved') {
+        /* одобренный водитель: данные меняются только заявкой админу (profile-edit.js), пока не одобрено — действуют прежние */
+        var mp = state.me;
+        h = '<h1>Мой <span>профиль</span></h1>' +
+          (state.notice ? '<p class="notice" id="profsaved">' + esc(state.notice) + '</p>' : '') +
+          '<div id="vg-profile-slot"></div>' +
+          '<p class="lead rate-line">' + esc(rate) + '</p>' +
+          '<div class="phav" id="phav">' + (prev ? '<img src="' + esc(prev) + '" alt="">' : 'Фото пока нет') + '</div>' +
+          '<dl class="prof-sum" id="prof-sum">' +
+          '<dt>Имя</dt><dd>' + esc(mp.name || 'не указано') + '</dd>' +
+          '<dt>Автомобиль</dt><dd>' + esc(mp.car || 'не указан') + '</dd>' +
+          '<dt>Госномер</dt><dd>' + esc(mp.plate || 'не указан') + '</dd>' +
+          '<dt>Телефон</dt><dd>' + esc(fmtPhone(mp.phone)) + '</dd>' +
+          '<dt>Тоннаж</dt><dd>' + esc(tonLabel(mp.tonnage_kg)) + '</dd>' +
+          '<dt>Город</dt><dd>' + esc(mp.city || getCity() || '') + '</dd>' +
+          '</dl>' +
+          '<button type="button" class="btn btn-grad btn-xl" id="vg-profedit" data-vg-profile-edit>✏️ Редактировать профиль</button>' +
+          '<p class="fine">Изменения уходят админу на проверку. Пока не одобрено, действуют прежние данные.</p>' +
+          '<button type="button" class="btn btn-card btn-xl" data-vg-support>💬 Написать в поддержку</button>' +
+          alertsProfile() +
+          subCardHtml() +
+          '<button type="button" class="btn btn-glass" id="backprof">Назад</button>';
+      } else
       h = '<h1>Мой <span>профиль</span></h1>' +
         (state.notice ? '<p class="notice" id="profsaved">' + esc(state.notice) + '</p>' : '') +
         (state.me.mod_status === 'pending' ? '<p class="notice">Профиль на проверке</p>' : '') +
@@ -3014,7 +3037,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v36', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v37', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
@@ -3148,6 +3171,14 @@
     sheet: sheet, state: function () { return state; }, role: function () { return state.role; }, getCity: getCity, setCity: setCity,
     go: go, render: render, toast: toast, unlock: unlockAudio, rpc: rpc, devToken: devToken, priceSay: priceSay, priceFmt: priceFmt,
     cities: CITIES, tons: TONS
+  };
+  /* мост для support.js / profile-edit.js (ВЕЗУ — груз: поддержка, правка профиля) */
+  window.VGApp = {
+    rpc: rpc, sheet: sheet, toast: toast, announce: announce, speak: speak, esc: esc, state: state,
+    devToken: devToken, driverKey: driverKey, fmtPhone: fmtPhone, normPhone: normPhone, photoUrl: photoUrl,
+    shrinkJpeg: shrinkJpeg, getCity: getCity, tons: TONS, cities: CITIES, unlockAudio: unlockAudio,
+    currentReqId: currentReqId, cfg: CFG, ls: ls, hasKey: function () { return !!ls('vg-key'); },
+    refreshProfile: function () { if (state.screen === 'd-profile') openDriverProfile(); }
   };
   if (window.VGConsent && VGConsent.whenReady) VGConsent.whenReady(bootApp);
   else bootApp();
