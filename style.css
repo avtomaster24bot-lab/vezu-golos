@@ -221,6 +221,11 @@ h1 span{background:linear-gradient(90deg,var(--acc1),var(--acc2));-webkit-backgr
 .sub-card .fld-lab,.sub-until{margin:0}
 .sub-card .btn{margin:0}
 .pay-soon{margin:10px 0 0;color:var(--mut)}
+.plan{display:flex;flex-direction:column;align-items:center;gap:2px}
+.plan-save{font-size:14px;font-weight:700;color:#7dffb0}
+.pay-steps{display:grid;gap:10px;margin:12px 0 0;padding-top:12px;border-top:1px solid var(--line)}
+.pay-steps .btn,.pay-steps p{margin:0}
+.pay-sum{font-size:20px}.pay-line{font-size:18px}
 
 /* «Прослушать заявку» — заметная кнопка */
 .btn-say{background:#262a6b;border:2px solid var(--acc1);color:#fff;min-height:64px;font-size:21px;margin:0 0 12px;

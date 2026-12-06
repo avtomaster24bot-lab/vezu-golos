@@ -20,12 +20,17 @@ window.VG_CFG = {
       5000: { base: 12000, perKm: 350 }
     }
   },
-  /* TODO: цены-заглушки. Оплата ещё не подключена (планируется Kaspi). Ничего не списывать.
-     ENFORCE_SUBSCRIPTION=false — срок не проверяем, всем можно работать как с оплатой. */
+  /* Подписка водителя. Цены от владельца (06.12): месяц 10 000 ₸, год 95 000 ₸ (экономия 25 000 ₸).
+     Оплата пока вручную: водитель платит через Kaspi и жмёт «Я оплатил», админ ставит дату в админке.
+     TODO: KASPI_PHONE / KASPI_LINK — реквизиты Kaspi владельца; пока пусто, показываем только сумму.
+     ENFORCE_SUBSCRIPTION нужен только для подсказок в интерфейсе; запрет брать заявки проверяет сервер. */
   SUBSCRIPTION: {
     ENFORCE_SUBSCRIPTION: false,
-    month: 2000,
-    year: 15000
+    month: 10000,
+    year: 95000,
+    save: 25000,
+    KASPI_PHONE: '',
+    KASPI_LINK: ''
   },
   VAPID_PUBLIC: 'BMSscuonlsOpZ7vugCp7hPztw7oN60zlLuwN30aNgzBXxD-_iuIb-iDdIdqwsMkILvk_rBxb-4xzoe4wWea8RXQ'
 };

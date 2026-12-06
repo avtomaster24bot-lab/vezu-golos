@@ -912,18 +912,50 @@
   function openPaySheet() {
     unlockAudio();
     var cfg = (window.VG_CFG && window.VG_CFG.SUBSCRIPTION) || {};
-    var month = cfg.month || 2000, year = cfg.year || 15000;
+    var month = cfg.month || 10000, year = cfg.year || 95000, save = cfg.save || (month * 12 - year);
+    var plans = { month: { name: 'Месяц', sum: month }, year: { name: 'Год', sum: year } };
+    var picked = '';
     var box = sheet('Оплатить сервис',
       '<p class="lead">Выберите срок подписки</p>' +
-      '<button type="button" class="btn btn-card btn-xl" data-plan="month" id="plan-month">Месяц — ' + esc(subPriceFmt(month)) + '</button>' +
-      '<button type="button" class="btn btn-card btn-xl" data-plan="year" id="plan-year">Год — ' + esc(subPriceFmt(year)) + '</button>' +
-      '<p class="fine pay-soon" id="pay-soon" hidden>Оплата будет подключена позже. Пока всё работает как оплаченное. Принимаем Kaspi.</p>'
+      '<button type="button" class="btn btn-card btn-xl plan" data-plan="month" id="plan-month">Месяц — ' + esc(subPriceFmt(month)) + '</button>' +
+      '<button type="button" class="btn btn-card btn-xl plan" data-plan="year" id="plan-year">Год — ' + esc(subPriceFmt(year)) + '<small class="plan-save">экономия ' + esc(subPriceFmt(save)) + '</small></button>' +
+      '<div class="pay-steps" id="pay-steps" hidden></div>'
     );
-    box.el.querySelectorAll('[data-plan]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        var note = box.el.querySelector('#pay-soon');
-        if (note) note.hidden = false;
+    var steps = box.el.querySelector('#pay-steps');
+    function pick(k) {
+      picked = k;
+      var pl = plans[k];
+      box.el.querySelectorAll('[data-plan]').forEach(function (b) {
+        var on = b.getAttribute('data-plan') === k;
+        b.classList.toggle('btn-grad', on); b.classList.toggle('btn-card', !on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
+      var kp = cfg.KASPI_PHONE ? '<p class="pay-line">Kaspi: <b>' + esc(cfg.KASPI_PHONE) + '</b></p>' : '';
+      var kl = cfg.KASPI_LINK ? '<a class="btn btn-card btn-xl" href="' + esc(cfg.KASPI_LINK) + '" target="_blank" rel="noopener">Открыть Kaspi</a>' : '';
+      steps.hidden = false;
+      steps.innerHTML = '<p class="pay-sum">К оплате: <b>' + esc(pl.name) + ' — ' + esc(subPriceFmt(pl.sum)) + '</b></p>' +
+        kp + kl +
+        '<p class="fine">Оплатите через Kaspi и нажмите кнопку ниже. Администратор проверит оплату и продлит срок — вам придёт уведомление.</p>' +
+        '<p class="err" id="pay-err" hidden></p>' +
+        '<button type="button" class="btn btn-grad btn-xl" id="pay-done">Я оплатил — сообщить администратору</button>';
+      var done = steps.querySelector('#pay-done');
+      done.addEventListener('click', function () {
+        var err = steps.querySelector('#pay-err'); err.hidden = true;
+        done.disabled = true;
+        var m = me2();
+        var text = 'Оплатил подписку: ' + pl.name + ' — ' + subPriceFmt(pl.sum) + '. Прошу продлить срок.' + (m && m.plate ? ' Госномер ' + m.plate + '.' : '');
+        rpc('vg_support_send', { p_dev: devToken(), p_key: driverKey(), p_body: text, p_request: null }).then(function () {
+          steps.innerHTML = '<p class="notice">Отправили администратору. Срок продлим после проверки оплаты.</p>';
+          toast('Сообщение об оплате отправлено');
+        }).catch(function (e) {
+          done.disabled = false; err.textContent = e.message || 'Не удалось отправить, попробуйте ещё раз'; err.hidden = false;
+        });
+      });
+      try { steps.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {}
+    }
+    function me2() { return state.me; }
+    box.el.querySelectorAll('[data-plan]').forEach(function (b) {
+      b.addEventListener('click', function () { pick(b.getAttribute('data-plan')); });
     });
   }
 
@@ -3057,7 +3089,7 @@
       location.reload();
     }
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js?v=vezu-golos-v41', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      navigator.serviceWorker.register('sw.js?v=vezu-golos-v42', { scope: './', updateViaCache: 'none' }).then(function (reg) {
         if (reg.update) reg.update();
         function showUpd() { var b = $('updbar'); if (b) b.hidden = false; }
         if (reg.waiting && hadSW) showUpd();
